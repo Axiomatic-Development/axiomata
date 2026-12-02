@@ -43,13 +43,24 @@ Still to do:
 
 Steering made real: agents work towards axioms and can't quietly move the goalposts.
 
-- Claude Code hooks: block `axiomata lock`; run `axiomata check` before an agent may finish;
-  flag edits that touch locked axioms.
-- Agent workflow guide (CLAUDE.md section or skill): cite the axiom you're working on,
-  propose new ones with `origin: agent`, never weaken a check to make it pass.
-- Agent-friendly output: `axiomata check --json`, `axiomata explain <ID>` (statement,
-  formal form, checks, dependencies, last failure).
-- A versioned, documented manifest format, since every later tool reads it.
+Done:
+- **Claude Code hooks**, with the decisions in the binary and stated as axioms GUARD-1 to
+  GUARD-5: agents can't run `axiomata lock`, write a lockfile, or install Axiomata; they can't
+  finish while `axiomata check` fails (with a way out for failures only a person can fix).
+- **The installed binary is the trust root**: the hooks run it, not the workspace build, and
+  only a person installs it.
+- **Agent workflow guide** in `CLAUDE.md`.
+- **Agent-friendly output**: `axiomata check --json`, `axiomata explain <ID>`.
+- **Manifest format, version 1**, documented in `docs/manifest.md`.
+
+What self-hosting caught: the guard's property checks found `if …; then axiomata lock; fi`
+and `cargo +nightly install …` slipping through on their first runs.
+
+Still to do:
+- Guard limits: a script written to a file and then run, or a lockfile written from inside
+  another language (`python -c`), is out of the guard's sight.
+- A SessionStart hook giving the agent the current axiom status up front.
+- Hooks for other agents than Claude Code, from the same decision functions.
 
 ## Phase 3: Trust
 
@@ -60,6 +71,9 @@ Evidence that checks really constrain the code, and that the code is all account
 - **Coverage linking**: which code each axiom's checks exercise. Code no axiom touches is
   reported as *unaxiomatised*.
 - **History**: how long each axiom has held, and when it last failed.
+- **Lock what a check depends on**: the lock hashes a check's function, not the generators,
+  constants and helpers it uses. Shrinking GUARD-5's list of install commands wouldn't trip
+  the lock. Found while preparing 0.0.1.
 - **Blocked status**: a check can't run because of a tool bug (as with Kani #5024), as
   distinct from failing or not run.
 - `axiomata diff <base>..<head>`: which axioms a change affects, and how their status changed.

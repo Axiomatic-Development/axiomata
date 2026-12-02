@@ -2,6 +2,7 @@
 //! the lockfile, Kani results and workspace scope. Its rules are stated as axioms below and
 //! checked with Axiomata itself.
 
+pub mod guard;
 pub mod kani;
 pub mod lock;
 pub mod model;
@@ -9,6 +10,8 @@ pub mod workspace;
 
 #[cfg(test)]
 mod checks;
+#[cfg(test)]
+mod guard_checks;
 
 axiomata::axioms! {
     /// Kani prints `Checking harness <path>...` before each harness, then
@@ -95,5 +98,43 @@ axiomata::axioms! {
     pub CORE_10: invariant {
         state: locked,
         why: "An ID names one claim. Found by workspace mode's first run, when two packages both declared STACK-1.",
+    }
+
+    /// An agent's shell command that runs `axiomata lock` is denied, however it's invoked: by
+    /// path, through `cargo run`, behind environment assignments or wrappers such as `sudo`,
+    /// chained with other commands, or inside `sh -c`, `eval`, `$(...)` or backticks.
+    pub GUARD_1: invariant {
+        state: locked,
+        why: "Locking is a person's approval. An agent that could lock could move the goalposts and approve its own move.",
+    }
+
+    /// An agent may not write to an `axiomata.lock` file. Edit tools are denied, and so are
+    /// shell commands that redirect into one or name one as an argument, unless the command
+    /// only reads it or stages or commits it with git.
+    pub GUARD_2: invariant {
+        state: locked,
+        why: "Writing the lockfile by hand is locking by another route.",
+    }
+
+    /// Commands and edits that neither run `axiomata lock` nor write a lockfile are allowed,
+    /// including ones that only mention them in text, such as a commit message.
+    pub GUARD_3: invariant {
+        state: locked,
+        why: "A guard that blocks ordinary work gets switched off.",
+    }
+
+    /// An agent may not finish while `axiomata check` fails on changes since the last check.
+    /// The first attempt is blocked with the report; a second attempt may finish, and the user
+    /// is warned. An unchanged tree or a passing check never blocks.
+    pub GUARD_4: invariant {
+        state: locked,
+        why: "Work isn't done while an axiom fails. The second attempt is let through because some failures, such as an unapproved lock change, need a person and would otherwise loop forever.",
+    }
+
+    /// An agent's `cargo install` of Axiomata is denied, by package name or by path, however
+    /// it's invoked. Installing other crates is allowed.
+    pub GUARD_5: invariant {
+        state: locked,
+        why: "The hooks run the installed binary. An agent that installs its own build could weaken the guard that judges it.",
     }
 }

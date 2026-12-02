@@ -1,5 +1,7 @@
 # Axiomata
 
+[![CI](https://github.com/Axiomatic-Development/axiomata/actions/workflows/ci.yml/badge.svg)](https://github.com/Axiomatic-Development/axiomata/actions/workflows/ci.yml)
+
 Axiom-driven development. You state what must be true of a project as **axioms**, in code. Agents (and people) build towards them, and `axiomata` tells you which ones hold, by what evidence, and whether any locked axiom changed without approval.
 
 ## Concepts
@@ -48,8 +50,16 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 ## Running
 
+Install a released version (each release is tagged, and its binaries are attached to the [GitHub release](https://github.com/Axiomatic-Development/axiomata/releases)):
+
 ```sh
-cargo install --path crates/axiomata-cli    # installs the `axiomata` command
+cargo install --locked --git https://github.com/Axiomatic-Development/axiomata --tag v0.0.1 axiomata-cli
+axiomata --version
+```
+
+Then:
+
+```sh
 axiomata check                 # at the workspace root: every member
 axiomata check -p ledger       # only the named member(s)
 cd examples/ledger && axiomata check   # in a package: just that package
@@ -62,6 +72,18 @@ axiomata lock                  # approve the current locked axioms (writes axiom
 `axiomata check` writes `.axiomata/manifest.json`: every axiom with its package, status, tier, checks, dependencies and dependents. Other tools (the future IDE) read this file.
 
 Proofs run only when [Kani](https://github.com/model-checking/kani) is installed (`cargo install --locked kani-verifier && cargo kani setup`). Otherwise they show as not run.
+
+## Working with agents
+
+The repository's `.claude/settings.json` wires Axiomata into Claude Code, and `CLAUDE.md` gives agents the workflow.
+
+- **Before a tool runs** (`axiomata hook pre-tool-use`): agents can't run `axiomata lock`, write an `axiomata.lock`, or `cargo install` Axiomata (GUARD-1, 2, 5).
+- **Before an agent finishes** (`axiomata hook stop`): if the working tree changed since the last passing check, `axiomata check` runs. If it fails, the agent is sent back with the report. A second attempt is let through with a warning to you, since some failures need a person (GUARD-4).
+- `axiomata explain <ID>` shows one axiom in full; `axiomata check --json` prints the manifest ([format](docs/manifest.md)).
+
+The hooks run the **installed** `axiomata`, not the workspace build, so an agent can't weaken the guard by editing it. Install or update it yourself, from a release you've reviewed (see [Running](#running)).
+
+The guard is a guard rail, not a sandbox: it reads commands as a shell splits them, but a script written to a file and then run is out of its sight. Changes to lockfiles still show in `git diff`.
 
 ## Conventions
 
@@ -78,6 +100,6 @@ These are axioms themselves (STYLE-1 and STYLE-2 in `crates/axiomata-self`), so 
 | `crates/axiomata` | The library: axiom types, runtime for recording results |
 | `crates/axiomata-macros` | `axioms!`, `#[example]`, `#[property]`, `#[proof]` |
 | `crates/axiomata-hash` | Hashes checks by meaning, for the lockfile |
-| `crates/axiomata-cli` | The `axiomata` command, and the library behind it (with its own axioms, CORE-1 to CORE-10) |
+| `crates/axiomata-cli` | The `axiomata` command and the library behind it, with its own axioms (CORE, GUARD, KANI) |
 | `crates/axiomata-self` | Axioms about this repository: style rules and check hashing |
 | `examples/ledger` | Worked example: a double-entry ledger |

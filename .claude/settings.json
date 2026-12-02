@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v axiomata >/dev/null 2>&1; then axiomata hook pre-tool-use; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v axiomata >/dev/null 2>&1; then axiomata hook stop; else echo '{\"systemMessage\":\"axiomata is not installed, so the axiom guard is off. Install it with: cargo install --locked --git https://github.com/Axiomatic-Development/axiomata --tag <version> axiomata-cli\"}'; fi",
+            "timeout": 900,
+            "statusMessage": "Checking axioms…"
+          }
+        ]
+      }
+    ]
+  }
+}

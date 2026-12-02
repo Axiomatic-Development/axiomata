@@ -1,10 +1,13 @@
 //! `axiomata`: run every axiom's checks, report their status, guard locked axioms.
 
+use axiomata_cli::guard::{self, CheckOutcome, Decision};
 use axiomata_cli::model::{self, AxiomReport, CheckRecord, Status, crate_of};
 use axiomata_cli::workspace::{self, Scope};
 use axiomata_cli::{kani, lock};
 use serde_json::json;
-use std::io::IsTerminal;
+use sha2::{Digest, Sha256};
+use std::io::{IsTerminal, Read};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
@@ -15,8 +18,15 @@ Usage:
   axiomata lock [options]    Run every check, then approve the current locked axioms by
                              writing each package's axiomata.lock. Commit them to make it count.
 
+  axiomata explain <ID>      Show an axiom in full, as of the last check.
+  axiomata hook <event>      For Claude Code hooks: `pre-tool-use` or `stop`. Reads the
+                             hook's JSON on stdin.
+
+  axiomata --version         Print the version.
+
 Options:
   -v, --verbose          Also show formal statements and every check.
+      --json             Print the manifest instead of the report.
   -p, --package <name>   Check only this workspace member (repeatable).
       --workspace        Check every workspace member, wherever it's run.
 
@@ -25,6 +35,7 @@ package, it covers every member. Writes .axiomata/manifest.json for other tools 
 
 struct Options {
     verbose: bool,
+    json: bool,
     packages: Vec<String>,
     all: bool,
 }
@@ -32,6 +43,12 @@ struct Options {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = match args.first().map(String::as_str) {
+        Some("-V" | "--version") => {
+            println!("axiomata {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Some("hook") => return hook(args.get(1).map(String::as_str)),
+        Some("explain") => return explain(args.get(1).map(String::as_str)),
         Some("check") => Mode::Check,
         Some("lock") => Mode::Lock,
         Some("-h" | "--help" | "help") | None => {
@@ -45,6 +62,7 @@ fn main() -> ExitCode {
     };
     let mut options = Options {
         verbose: false,
+        json: false,
         packages: Vec::new(),
         all: false,
     };
@@ -52,6 +70,7 @@ fn main() -> ExitCode {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "-v" | "--verbose" => options.verbose = true,
+            "--json" => options.json = true,
             "--workspace" => options.all = true,
             "-p" | "--package" => match rest.next() {
                 Some(name) => options.packages.push(name.clone()),
@@ -91,7 +110,9 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    eprintln!("{}", paint.dim("Running checks (cargo test)…"));
+    if !options.json {
+        eprintln!("{}", paint.dim("Running checks (cargo test)…"));
+    }
     let mut cargo = Command::new("cargo");
     cargo.args(["test", "--no-fail-fast"]);
     for p in &scope.packages {
@@ -204,16 +225,20 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
         verdict.notes.extend(v.notes);
     }
 
-    write_manifest(&scope, &reports, &verdict, &problems);
-    print_report(
-        &scope,
-        &reports,
-        &verdict,
-        &problems,
-        kani_note,
-        options.verbose,
-        &paint,
-    );
+    let manifest = write_manifest(&scope, &reports, &verdict, &problems);
+    if options.json {
+        println!("{}", serde_json::to_string_pretty(&manifest).unwrap());
+    } else {
+        print_report(
+            &scope,
+            &reports,
+            &verdict,
+            &problems,
+            kani_note,
+            options.verbose,
+            &paint,
+        );
+    }
 
     let failing = reports.iter().any(|r| r.status == Status::Failing);
     let fatal = problems.iter().any(|p| model::is_fatal(p));
@@ -283,7 +308,7 @@ fn write_manifest(
     reports: &[AxiomReport],
     verdict: &lock::Verdict,
     problems: &[String],
-) {
+) -> serde_json::Value {
     let count = |s: Status| reports.iter().filter(|r| r.status == s).count();
     let manifest = json!({
         "version": 1,
@@ -310,6 +335,7 @@ fn write_manifest(
     if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()) {
         eprintln!("axiomata: cannot write {}: {e}", path.display());
     }
+    manifest
 }
 
 fn print_report(
@@ -492,4 +518,212 @@ impl Paint {
     fn yellow(&self, s: &str) -> String {
         self.wrap("33", s)
     }
+}
+
+fn hook(event: Option<&str>) -> ExitCode {
+    let mut input = String::new();
+    let _ = std::io::stdin().read_to_string(&mut input);
+    let input: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+    match event {
+        Some("pre-tool-use") => {
+            let tool = input["tool_name"].as_str().unwrap_or("");
+            if let Decision::Deny(reason) = guard::pre_tool_use(tool, &input["tool_input"]) {
+                let out = json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason,
+                    }
+                });
+                println!("{out}");
+            }
+            ExitCode::SUCCESS
+        }
+        Some("stop") => {
+            let cwd = input["cwd"]
+                .as_str()
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_default();
+            let already_blocked = input["stop_hook_active"].as_bool().unwrap_or(false);
+            let root = git(&cwd, &["rev-parse", "--show-toplevel"])
+                .map(|r| PathBuf::from(r.trim()))
+                .unwrap_or(cwd);
+            let record = root.join(".axiomata").join("last-passing-tree");
+            let tree = tree_fingerprint(&root);
+            let changed = match (&tree, std::fs::read_to_string(&record)) {
+                (Some(t), Ok(last)) => *t != last.trim(),
+                _ => true,
+            };
+            let outcome = changed.then(|| run_check_for_hook(&root));
+            if outcome == Some(CheckOutcome::Passed)
+                && let Some(t) = &tree
+            {
+                let _ = std::fs::create_dir_all(root.join(".axiomata"));
+                let _ = std::fs::write(&record, t);
+            }
+            match guard::stop(changed, outcome.as_ref(), already_blocked) {
+                Decision::Deny(reason) => {
+                    println!("{}", json!({ "decision": "block", "reason": reason }))
+                }
+                Decision::Warn(message) => println!("{}", json!({ "systemMessage": message })),
+                Decision::Allow => {}
+            }
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprintln!("axiomata: hook needs an event: `pre-tool-use` or `stop`");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Identifies the working tree's content: HEAD, tracked changes, and untracked files.
+/// `None` outside git, where every stop counts as changed.
+fn tree_fingerprint(root: &Path) -> Option<String> {
+    let mut hasher = Sha256::new();
+    hasher.update(git(root, &["rev-parse", "HEAD"]).unwrap_or_default());
+    hasher.update(git(root, &["diff", "HEAD", "--binary"])?);
+    let untracked = git(root, &["ls-files", "--others", "--exclude-standard"])?;
+    for file in untracked.lines() {
+        hasher.update(file);
+        hasher.update(std::fs::read(root.join(file)).unwrap_or_default());
+    }
+    Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+fn run_check_for_hook(root: &Path) -> CheckOutcome {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("axiomata"));
+    let out = match Command::new(exe)
+        .args(["check", "--workspace"])
+        .current_dir(root)
+        .output()
+    {
+        Ok(o) => o,
+        Err(e) => return CheckOutcome::Broken(format!("could not run axiomata: {e}")),
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let tail = |text: &str| -> String {
+        let lines: Vec<&str> = text.lines().collect();
+        lines[lines.len().saturating_sub(80)..].join("\n")
+    };
+    match out.status.code() {
+        Some(0) => CheckOutcome::Passed,
+        Some(1) => CheckOutcome::Failed(tail(&stdout)),
+        _ => CheckOutcome::Broken(tail(&format!(
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        ))),
+    }
+}
+
+fn explain(id: Option<&str>) -> ExitCode {
+    let Some(id) = id else {
+        eprintln!("axiomata: explain needs an axiom ID, e.g. `axiomata explain LEDGER-1`");
+        return ExitCode::from(2);
+    };
+    let mut dir = std::env::current_dir().unwrap_or_default();
+    loop {
+        let path = dir.join(".axiomata").join("manifest.json");
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text)
+            && let Some(axiom) = manifest["axioms"]
+                .as_array()
+                .and_then(|list| list.iter().find(|a| a["id"] == id))
+        {
+            print_explanation(axiom, &path);
+            return ExitCode::SUCCESS;
+        }
+        if !dir.pop() {
+            eprintln!("axiomata: no axiom {id} in any manifest here; run `axiomata check` first");
+            return ExitCode::FAILURE;
+        }
+    }
+}
+
+fn print_explanation(a: &serde_json::Value, manifest: &Path) {
+    let text = |key: &str| a[key].as_str().unwrap_or("").to_string();
+    let list = |key: &str| -> String {
+        let items: Vec<String> = a[key]
+            .as_array()
+            .map(|v| {
+                v.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if items.is_empty() {
+            "none".into()
+        } else {
+            items.join(", ")
+        }
+    };
+    println!(
+        "{}  ({} · {} · {})",
+        text("id"),
+        text("kind"),
+        text("state"),
+        text("package")
+    );
+    println!("\n{}\n", text("statement"));
+    if let Some(f) = a["formal"].as_str() {
+        println!("Formal:      {f}");
+    }
+    if let Some(w) = a["why"].as_str() {
+        println!("Why:         {w}");
+    }
+    let tier = a["tier"]
+        .as_str()
+        .map(|t| format!(" by {t}"))
+        .unwrap_or_default();
+    println!("Status:      {}{tier}", text("status"));
+    println!("Depends on:  {}", list("depends"));
+    println!("Depended on: {}", list("dependents"));
+    if a["at_risk_from"].as_array().is_some_and(|v| !v.is_empty()) {
+        println!("At risk:     depends on failing {}", list("at_risk_from"));
+    }
+    if a["origin"] == "agent" {
+        println!("Origin:      proposed by an agent; needs a person's review");
+    }
+    println!("Declared:    {}:{}", text("file"), a["line"]);
+    println!("\nChecks:");
+    let checks = a["checks"].as_array().cloned().unwrap_or_default();
+    if checks.is_empty() {
+        println!("  none");
+    }
+    for c in checks {
+        let s = |key: &str| c[key].as_str().unwrap_or("").to_string();
+        println!(
+            "  {:8} {:8} {}::{}  ({}:{})",
+            s("status"),
+            s("tier"),
+            s("module"),
+            s("check"),
+            s("file"),
+            c["line"]
+        );
+        if let Some(m) = c["message"].as_str() {
+            for line in m.lines().take(8) {
+                println!("           {line}");
+            }
+        }
+    }
+    println!("\nAs of the last check ({}).", manifest.display());
 }

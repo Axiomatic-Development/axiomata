@@ -62,6 +62,39 @@ definition = "eb9aa4b8fe7760a8"
 [axioms.CORE-9.checks]
 "axiomata_cli::checks::scope_follows_where_it_is_run" = "e9b54c861e39e5c3"
 
+[axioms.GUARD-1]
+definition = "e5f059981a0248d2"
+
+[axioms.GUARD-1.checks]
+"axiomata_cli::guard_checks::every_way_of_running_lock_is_denied" = "9860f57fb5a6c1e7"
+
+[axioms.GUARD-2]
+definition = "8f554af29d54c3c0"
+
+[axioms.GUARD-2.checks]
+"axiomata_cli::guard_checks::editing_a_lockfile_is_denied" = "d751b37156541ea3"
+"axiomata_cli::guard_checks::writing_a_lockfile_is_denied" = "73db8d1f32ae3b0b"
+
+[axioms.GUARD-3]
+definition = "7830899cc4d5cd75"
+
+[axioms.GUARD-3.checks]
+"axiomata_cli::guard_checks::ordinary_commands_are_allowed" = "d7069f8df75ea4e3"
+"axiomata_cli::guard_checks::ordinary_edits_are_allowed" = "dcfcd6cf698fae44"
+
+[axioms.GUARD-4]
+definition = "ed89027c2954b7ac"
+
+[axioms.GUARD-4.checks]
+"axiomata_cli::guard_checks::stopping_follows_the_check" = "dbc0d5c5e6d66035"
+
+[axioms.GUARD-5]
+definition = "285f4fdd8a9620cb"
+
+[axioms.GUARD-5.checks]
+"axiomata_cli::guard_checks::installing_axiomata_is_denied" = "c962b9fcb43ee031"
+"axiomata_cli::guard_checks::installing_other_crates_is_allowed" = "1d8f7a0575964b71"
+
 [axioms.KANI-1]
 definition = "55e2f905ca15c722"
 
