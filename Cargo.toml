@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/axiomata", "crates/axiomata-macros", "crates/axiomata-cli", "examples/ledger"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+axiomata = { path = "crates/axiomata" }
+axiomata-macros = { path = "crates/axiomata-macros" }
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+proptest = "1"

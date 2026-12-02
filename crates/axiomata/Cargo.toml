@@ -1,0 +1,11 @@
+[package]
+name = "axiomata"
+description = "Axiom-driven development: state what must be true, and check it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axiomata-macros.workspace = true
+proptest.workspace = true
+serde_json.workspace = true

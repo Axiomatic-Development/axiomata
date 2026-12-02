@@ -1,0 +1,16 @@
+[package]
+name = "axiomata-cli"
+description = "The axiomata command: run every axiom's checks, report status, guard locked axioms."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "axiomata"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+sha2.workspace = true

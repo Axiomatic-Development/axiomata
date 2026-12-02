@@ -1,0 +1,12 @@
+[package]
+name = "ledger"
+description = "Worked example: a double-entry ledger defined by axioms."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+axiomata.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
