@@ -2,7 +2,7 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org); before 1.0, any release may change things.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-02
 
 ### Lock
 - The lock now also covers what a check uses in its own file: generators (`impl` blocks for types it names), constants, statics, helper functions and macros, reached directly or through each other (CORE-11, HASH-2). A change there is reported separately from a change to the check itself. Doc comments, comments and formatting are ignored, as before.
@@ -42,4 +42,5 @@ The first release: axioms as code, checked with derived evidence, guarded for ag
 - The agent guard reads shell commands as a shell splits them; a script written to a file and then run is out of its sight.
 - Evidence kinds are example, property and proof; whole-codebase scans (such as STYLE-1) are recorded as examples.
 
+[0.1.0]: https://github.com/Axiomatic-Development/axiomata/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/Axiomatic-Development/axiomata/releases/tag/v0.0.1
