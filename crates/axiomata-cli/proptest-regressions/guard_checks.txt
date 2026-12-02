@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc c3fd3e6f54c69c3490eb69796f8dcf968c55843bc4d9047bc951e16862500084 # shrinks to (Index(0), Index(0), Index(0), Index(17216961135462248175))
 cc eb695938b04091eb076127723dd9aac13eafca7e86dede6bb43e7cc7be67e0ba # shrinks to (Index(0), Index(15372286728091293014), Index(0))
+cc 571c83148e66e35374ee2be05d6dc0082ae4ab2a2e530e568b0ec334df4b86e8 # shrinks to (Index(16397105843297379215), Index(0), Index(12297829382473034411))

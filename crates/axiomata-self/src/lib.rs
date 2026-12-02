@@ -32,6 +32,16 @@ axiomata::axioms! {
         formal: "hash(c₁) = hash(c₂) ⇔ canonical(c₁) = canonical(c₂)",
         why: "The lock must catch weakened checks without tripping on reformatting. Found by self-hosting, when rustfmt's trailing commas tripped the ledger's lock.",
     }
+
+    /// A check's dependency hash covers exactly the items in its own file that it reaches
+    /// through names, transitively, including `impl` blocks for types it names. Changing an
+    /// item it doesn't reach, a doc comment, a comment or formatting leaves the hash
+    /// unchanged. Code in other files is never read.
+    pub HASH_2: invariant {
+        state: accepted,
+        origin: agent,
+        why: "The lock must cover a check's generators, constants and helpers (CORE-11) without tripping on unrelated edits to the same file.",
+    }
 }
 
 /// The workspace root: the nearest ancestor whose Cargo.toml declares `[workspace]`.

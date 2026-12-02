@@ -100,6 +100,17 @@ axiomata::axioms! {
         why: "An ID names one claim. Found by workspace mode's first run, when two packages both declared STACK-1.",
     }
 
+    /// Changing anything in a locked check's own file that the check uses (a generator,
+    /// constant, helper function or `impl`, directly or through other such items) is a lock
+    /// violation, reported apart from a change to the check itself. Checks locked before 0.0.2
+    /// still verify, with a note that their lock doesn't cover what they use yet.
+    pub CORE_11: invariant {
+        state: accepted,
+        origin: agent,
+        depends: [CORE_6],
+        why: "Found while preparing 0.0.1: GUARD-5's list of install commands could shrink without tripping its lock, because only the check function was hashed.",
+    }
+
     /// An agent's shell command that runs `axiomata lock` is denied, however it's invoked: by
     /// path, through `cargo run`, behind environment assignments or wrappers such as `sudo`,
     /// chained with other commands, or inside `sh -c`, `eval`, `$(...)` or backticks.

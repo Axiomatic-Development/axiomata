@@ -245,11 +245,183 @@ fn substitutions(word: &str) -> Vec<String> {
     found
 }
 
+/// An open bracket that [`split_heredocs`] is inside.
+#[derive(PartialEq)]
+enum Paren {
+    Plain,
+    Arithmetic,
+    Bracket,
+}
+
+/// Takes heredoc bodies out of a command. Returns the command without them, and the bodies
+/// of unquoted heredocs, where the shell still runs `$(...)` and backticks. Quoted heredocs
+/// (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) are plain data and are dropped.
+///
+/// `<<` inside a comment or an arithmetic context (`$((...))`, `((...))`, `$[...]`) is not
+/// a heredoc. A heredoc whose terminator never appears is kept in the command, so that a
+/// misread `<<` can only make the guard stricter.
+fn split_heredocs(cmd: &str) -> (String, Vec<String>) {
+    let chars: Vec<char> = cmd.chars().collect();
+    let mut out = String::new();
+    let mut live_bodies = Vec::new();
+    let mut pending: Vec<(String, bool, bool)> = Vec::new();
+    let (mut single, mut double) = (false, false);
+    let mut parens: Vec<Paren> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let arithmetic = parens
+            .iter()
+            .any(|p| matches!(p, Paren::Arithmetic | Paren::Bracket));
+        if c == '\n' && !single && !double && !pending.is_empty() {
+            out.push('\n');
+            i += 1;
+            for (delimiter, quoted, strip_tabs) in pending.drain(..) {
+                let start = i;
+                let mut terminated = false;
+                let mut body = String::new();
+                while i < chars.len() {
+                    let end = chars[i..]
+                        .iter()
+                        .position(|&ch| ch == '\n')
+                        .map_or(chars.len(), |p| i + p);
+                    let line: String = chars[i..end].iter().collect();
+                    i = (end + 1).min(chars.len());
+                    let compared = if strip_tabs {
+                        line.trim_start_matches('\t')
+                    } else {
+                        &line
+                    };
+                    if compared == delimiter {
+                        terminated = true;
+                        break;
+                    }
+                    body.push_str(&line);
+                    body.push('\n');
+                }
+                if !terminated {
+                    i = start;
+                    break;
+                }
+                if !quoted {
+                    live_bodies.push(body);
+                }
+            }
+            continue;
+        }
+        match c {
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            '#' if !single
+                && !double
+                && out
+                    .chars()
+                    .last()
+                    .is_none_or(|p| p.is_whitespace() || ";&|()".contains(p)) =>
+            {
+                while i < chars.len() && chars[i] != '\n' {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                continue;
+            }
+            '(' if !single && !double => {
+                if chars.get(i + 1) == Some(&'(') {
+                    parens.push(Paren::Arithmetic);
+                    out.push_str("((");
+                    i += 2;
+                    continue;
+                }
+                parens.push(Paren::Plain);
+            }
+            ')' if !single && !double => {
+                if parens.last() == Some(&Paren::Arithmetic) && chars.get(i + 1) == Some(&')') {
+                    parens.pop();
+                    out.push_str("))");
+                    i += 2;
+                    continue;
+                }
+                if parens.last() == Some(&Paren::Plain) {
+                    parens.pop();
+                }
+            }
+            '[' if !single && !double && out.ends_with('$') => parens.push(Paren::Bracket),
+            ']' if !single && !double && parens.last() == Some(&Paren::Bracket) => {
+                parens.pop();
+            }
+            '\\' if !single && i + 1 < chars.len() => {
+                out.push(c);
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            '<' if !single
+                && !double
+                && !arithmetic
+                && chars.get(i + 1) == Some(&'<')
+                && chars.get(i + 2) != Some(&'<') =>
+            {
+                let mut j = i + 2;
+                let strip_tabs = chars.get(j) == Some(&'-');
+                if strip_tabs {
+                    j += 1;
+                }
+                while chars.get(j).is_some_and(|ch| *ch == ' ' || *ch == '\t') {
+                    j += 1;
+                }
+                let mut delimiter = String::new();
+                let mut quoted = false;
+                while let Some(&ch) = chars.get(j) {
+                    match ch {
+                        '\'' | '"' => {
+                            quoted = true;
+                            let close = ch;
+                            j += 1;
+                            while let Some(&inner) = chars.get(j) {
+                                j += 1;
+                                if inner == close {
+                                    break;
+                                }
+                                delimiter.push(inner);
+                            }
+                        }
+                        '\\' => {
+                            quoted = true;
+                            j += 1;
+                        }
+                        ch if ch.is_whitespace() || ";&|<>()".contains(ch) => break,
+                        ch => {
+                            delimiter.push(ch);
+                            j += 1;
+                        }
+                    }
+                }
+                if !delimiter.is_empty() {
+                    pending.push((delimiter, quoted, strip_tabs));
+                    out.push(' ');
+                    i = j;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        out.push(c);
+        i += 1;
+    }
+    (out, live_bodies)
+}
+
 fn analyse(cmd: &str, reasons: &mut Vec<&'static str>, depth: usize) {
     if depth > 8 {
         return;
     }
-    let toks = tokenize(cmd);
+    let (cmd, live_bodies) = split_heredocs(cmd);
+    for body in &live_bodies {
+        for inner in substitutions(body) {
+            analyse(&inner, reasons, depth + 1);
+        }
+    }
+    let toks = tokenize(&cmd);
     for segment in toks.split(|t| *t == Tok::Sep) {
         let mut words = Vec::new();
         let mut redirect_next = false;

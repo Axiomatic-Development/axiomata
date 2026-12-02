@@ -22,6 +22,7 @@ name = "axiomata-cli"
 version = "0.0.1"
 dependencies = [
  "axiomata",
+ "axiomata-hash",
  "serde",
  "serde_json",
  "sha2",

@@ -1,6 +1,6 @@
 use crate::comments::workspace_violations;
-use crate::{HASH_1, STYLE_1, STYLE_2, workspace_root};
-use axiomata_hash::check_hash_of;
+use crate::{HASH_1, HASH_2, STYLE_1, STYLE_2, workspace_root};
+use axiomata_hash::{check_hash_of, dependency_hash};
 use std::process::Command;
 
 #[axiomata::example(STYLE_1)]
@@ -68,4 +68,53 @@ fn changes_in_meaning_change_the_hash() {
     ] {
         assert_ne!(hash(changed), base, "{changed}");
     }
+}
+
+const SAMPLE: &str = r"
+const CASES: &[u32] = &[1, 2, 3];
+const UNUSED: u32 = 7;
+fn helper(x: u32) -> bool { x < LIMIT }
+const LIMIT: u32 = 10;
+struct Input(u32);
+impl Arbitrary for Input { fn arbitrary() -> Self { Input(4) } }
+fn unrelated() {}
+#[axiomata::property(X_1)]
+fn the_check(input: Input) { for c in CASES { assert!(helper(*c + input.0)); } }
+";
+
+fn deps(src: &str) -> String {
+    dependency_hash(src, "the_check").expect("hashes")
+}
+
+#[axiomata::example(HASH_2)]
+fn what_a_check_reaches_changes_its_dependency_hash() {
+    let base = deps(SAMPLE);
+    for (from, to) in [
+        ("&[1, 2, 3]", "&[1, 2]"),
+        ("x < LIMIT", "x <= LIMIT"),
+        ("LIMIT: u32 = 10", "LIMIT: u32 = 11"),
+        ("Input(4)", "Input(5)"),
+    ] {
+        assert_ne!(deps(&SAMPLE.replace(from, to)), base, "{from} -> {to}");
+    }
+}
+
+#[axiomata::example(HASH_2)]
+fn what_a_check_does_not_reach_leaves_its_dependency_hash_alone() {
+    let base = deps(SAMPLE);
+    for (from, to) in [
+        ("UNUSED: u32 = 7", "UNUSED: u32 = 8"),
+        ("fn unrelated() {}", "fn unrelated() { panic!() }"),
+        (
+            "const LIMIT",
+            "/// The limit.\n// NOTE: a comment\nconst LIMIT",
+        ),
+        (
+            "fn helper(x: u32) -> bool { x < LIMIT }",
+            "fn helper(x: u32) -> bool {\n    x < LIMIT\n}",
+        ),
+    ] {
+        assert_eq!(deps(&SAMPLE.replace(from, to)), base, "{from} -> {to}");
+    }
+    assert!(dependency_hash(SAMPLE, "missing").is_err());
 }

@@ -4,7 +4,9 @@ use crate::model::{
     AxiomDef, AxiomReport, CheckRecord, Run, Status, definition_hash, evaluate, is_fatal,
 };
 use crate::workspace::{MetaPackage, MetaTarget, Metadata, scope_from};
-use crate::{CORE_1, CORE_2, CORE_3, CORE_4, CORE_5, CORE_6, CORE_7, CORE_8, CORE_9, CORE_10};
+use crate::{
+    CORE_1, CORE_2, CORE_3, CORE_4, CORE_5, CORE_6, CORE_7, CORE_8, CORE_9, CORE_10, CORE_11,
+};
 use axiomata::proptest::prelude::*;
 use axiomata::proptest::sample::Index;
 use std::collections::BTreeSet;
@@ -41,6 +43,7 @@ fn check(axiom: &str, name: &str, tier: &str, status: &str) -> CheckRecord {
         file: "f.rs".into(),
         line: 1,
         hash: format!("h-{name}"),
+        deps: String::new(),
     }
 }
 
@@ -468,4 +471,71 @@ fn duplicate_ids_are_fatal_and_name_both_places() {
     let duplicate: Vec<&String> = problems.iter().filter(|p| is_fatal(p)).collect();
     assert_eq!(duplicate.len(), 1);
     assert!(duplicate[0].contains("f.rs:1") && duplicate[0].contains("other.rs:7"));
+}
+
+#[axiomata::property(CORE_11)]
+fn changing_what_a_locked_check_uses_is_a_violation(scenario: Scenario, target: Index) {
+    let mut run = scenario.0;
+    for c in run.checks.iter_mut().filter(|c| c.status == "failed") {
+        c.status = "passed".into();
+    }
+    let locked: Vec<String> = run
+        .axioms
+        .iter()
+        .filter(|a| a.state == "locked")
+        .map(|a| a.id.clone())
+        .collect();
+    let locked_checks: Vec<usize> = (0..run.checks.len())
+        .filter(|&i| locked.contains(&run.checks[i].axiom))
+        .collect();
+    prop_assume!(!locked_checks.is_empty());
+    let lock = written_and_read(&lock::build(&evaluate(&run).0).unwrap());
+
+    let i = *target.get(&locked_checks);
+    run.checks[i].deps.push_str("changed");
+    let violations = lock::verify(&lock, &evaluate(&run).0).violations;
+    prop_assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("uses in its file changed")),
+        "{:?}",
+        violations
+    );
+}
+
+#[axiomata::example(CORE_11)]
+fn locks_from_before_0_0_2_still_verify() {
+    let mut a = def("A-1", "invariant", &[]);
+    a.state = "locked".into();
+    let run = Run {
+        axioms: vec![a],
+        checks: vec![CheckRecord {
+            deps: "abc".into(),
+            ..check("A-1", "c", "example", "passed")
+        }],
+        problems: vec![],
+    };
+    let reports = evaluate(&run).0;
+    let mut lock = lock::build(&reports).unwrap();
+    for locked in lock.axioms.values_mut() {
+        for value in locked.checks.values_mut() {
+            *value = value.split(':').next().unwrap().to_string();
+        }
+    }
+    let verdict = lock::verify(&lock, &reports);
+    assert!(verdict.violations.is_empty(), "{:?}", verdict.violations);
+    assert!(verdict.notes.iter().any(|n| n.contains("before 0.0.2")));
+
+    let changed = Run {
+        checks: vec![CheckRecord {
+            hash: "other".into(),
+            ..run.checks[0].clone()
+        }],
+        ..run.clone()
+    };
+    assert!(
+        !lock::verify(&lock, &evaluate(&changed).0)
+            .violations
+            .is_empty()
+    );
 }

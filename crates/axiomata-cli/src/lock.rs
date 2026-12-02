@@ -1,7 +1,7 @@
 //! The lockfile: approval for locked axioms.
 //!
 //! `axiomata lock` records a hash of every locked axiom's definition and of each
-//! of its checks. `axiomata check` fails if any of them changed, disappeared, or
+//! of its checks, as `check:dependencies` (CORE-11). `axiomata check` fails if any of them changed, disappeared, or
 //! was unlocked since. Approving a change means re-running `axiomata lock` and
 //! committing `axiomata.lock`, which is a step for a person, not an agent.
 
@@ -20,7 +20,8 @@ pub struct Lockfile {
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct LockedAxiom {
     pub definition: String,
-    /// Check path -> hash of its source.
+    /// Check path -> `check-hash:dependency-hash`. Entries written before 0.0.2 hold the
+    /// check hash alone.
     #[serde(default)]
     pub checks: BTreeMap<String, String>,
 }
@@ -39,7 +40,7 @@ pub fn build(reports: &[AxiomReport]) -> Result<Lockfile, String> {
                 checks: r
                     .checks
                     .iter()
-                    .map(|c| (c.path(), c.hash.clone()))
+                    .map(|c| (c.path(), format!("{}:{}", c.hash, c.deps)))
                     .collect(),
             },
         );
@@ -65,6 +66,7 @@ pub struct Verdict {
 
 pub fn verify(lock: &Lockfile, reports: &[AxiomReport]) -> Verdict {
     let mut v = Verdict::default();
+    let mut older_entries = 0;
     let by_id: BTreeMap<&str, &AxiomReport> =
         reports.iter().map(|r| (r.def.id.as_str(), r)).collect();
 
@@ -84,22 +86,40 @@ pub fn verify(lock: &Lockfile, reports: &[AxiomReport]) -> Verdict {
             v.violations
                 .push(format!("{id}'s definition changed without approval"));
         }
-        let current: BTreeMap<String, &str> = r
+        let current: BTreeMap<String, (&str, &str)> = r
             .checks
             .iter()
-            .map(|c| (c.path(), c.hash.as_str()))
+            .map(|c| (c.path(), (c.hash.as_str(), c.deps.as_str())))
             .collect();
-        for (path, hash) in &locked.checks {
-            match current.get(path) {
-                None => v.violations.push(format!("{id}: check {path} was removed")),
-                Some(h) if h != hash => v.violations.push(format!("{id}: check {path} changed")),
-                _ => {}
+        for (path, locked_value) in &locked.checks {
+            let Some((hash, deps)) = current.get(path) else {
+                v.violations.push(format!("{id}: check {path} was removed"));
+                continue;
+            };
+            match locked_value.split_once(':') {
+                Some((locked_hash, _)) if locked_hash != *hash => {
+                    v.violations.push(format!("{id}: check {path} changed"))
+                }
+                Some((_, locked_deps)) if locked_deps != *deps => v.violations.push(format!(
+                    "{id}: something check {path} uses in its file changed (a helper, generator or constant)"
+                )),
+                Some(_) => {}
+                None if locked_value != hash => {
+                    v.violations.push(format!("{id}: check {path} changed"))
+                }
+                None => older_entries += 1,
             }
         }
         for path in current.keys().filter(|p| !locked.checks.contains_key(*p)) {
             v.notes
                 .push(format!("{id}: new check {path} is not locked yet"));
         }
+    }
+
+    if older_entries > 0 {
+        v.notes.push(format!(
+            "{older_entries} locked check(s) were approved before 0.0.2, so their lock doesn't cover the helpers they use yet; run `axiomata lock` to cover them"
+        ));
     }
 
     for r in reports.iter().filter(|r| r.def.state == "locked") {

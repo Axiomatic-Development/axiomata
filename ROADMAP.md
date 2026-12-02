@@ -71,9 +71,8 @@ Evidence that checks really constrain the code, and that the code is all account
 - **Coverage linking**: which code each axiom's checks exercise. Code no axiom touches is
   reported as *unaxiomatised*.
 - **History**: how long each axiom has held, and when it last failed.
-- **Lock what a check depends on**: the lock hashes a check's function, not the generators,
-  constants and helpers it uses. Shrinking GUARD-5's list of install commands wouldn't trip
-  the lock. Found while preparing 0.0.1.
+- **Lock what a check depends on**: done for the check's own file (CORE-11, HASH-2). Still to
+  do: helpers in other files and crates.
 - **Blocked status**: a check can't run because of a tool bug (as with Kani #5024), as
   distinct from failing or not run.
 - `axiomata diff <base>..<head>`: which axioms a change affects, and how their status changed.

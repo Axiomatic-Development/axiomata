@@ -45,6 +45,9 @@ pub struct CheckRecord {
     pub file: String,
     pub line: u32,
     pub hash: String,
+    /// Hash of what the check uses in its own file (CORE-11). Filled in by the command.
+    #[serde(default)]
+    pub deps: String,
 }
 
 impl CheckRecord {
@@ -52,6 +55,27 @@ impl CheckRecord {
     pub fn path(&self) -> String {
         format!("{}::{}", self.module, self.check)
     }
+}
+
+/// Fills in each check's dependency hash from its source file, relative to `root`.
+/// Returns problems for checks whose source couldn't be read.
+pub fn fill_dependency_hashes(checks: &mut [CheckRecord], root: &Path) -> Vec<String> {
+    let mut sources: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut problems = Vec::new();
+    for c in checks.iter_mut() {
+        let src = sources
+            .entry(c.file.clone())
+            .or_insert_with(|| std::fs::read_to_string(root.join(&c.file)).ok());
+        match src
+            .as_deref()
+            .map(|s| axiomata_hash::dependency_hash(s, &c.check))
+        {
+            Some(Ok(h)) => c.deps = h,
+            Some(Err(e)) => problems.push(format!("check {}: {e}", c.path())),
+            None => problems.push(format!("check {}: cannot read {}", c.path(), c.file)),
+        }
+    }
+    problems
 }
 
 /// The crate a module path belongs to: its first segment.

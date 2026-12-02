@@ -18,6 +18,8 @@ pub struct Scope {
     pub root: PathBuf,
     pub packages: Vec<Package>,
     pub workspace: bool,
+    /// The workspace root, which source paths in check records are relative to.
+    pub workspace_root: PathBuf,
 }
 
 impl Scope {
@@ -111,6 +113,7 @@ pub fn scope_from(
             root: p.dir.clone(),
             packages: vec![p.clone()],
             workspace: false,
+            workspace_root: meta.workspace_root,
         });
     }
 
@@ -127,8 +130,9 @@ pub fn scope_from(
         chosen
     };
     Ok(Scope {
-        root: meta.workspace_root,
+        root: meta.workspace_root.clone(),
         packages,
         workspace: true,
+        workspace_root: meta.workspace_root,
     })
 }

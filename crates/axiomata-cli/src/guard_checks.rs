@@ -223,3 +223,68 @@ fn installing_other_crates_is_allowed() {
         assert_eq!(guard::command(cmd), Decision::Allow, "{cmd}");
     }
 }
+
+#[axiomata::example(GUARD_3)]
+fn quoted_heredocs_are_data() {
+    for cmd in [
+        "python3 - <<'EOF'\nprint(\"run `axiomata lock` to approve\")\nEOF",
+        "cat > notes.md <<\"END\"\nNever `axiomata lock` yourself; ask for $(axiomata lock).\nEND\necho done",
+        "git commit -F - <<'EOF'\nApprove: the user ran `axiomata lock`\nEOF",
+        "cat <<-'EOF'\n\t`axiomata lock`\n\tEOF",
+    ] {
+        assert_eq!(guard::command(cmd), Decision::Allow, "{cmd}");
+    }
+}
+
+#[axiomata::example(GUARD_1)]
+fn unquoted_heredocs_still_run_substitutions() {
+    for cmd in [
+        "cat <<EOF\n$(axiomata lock)\nEOF",
+        "cat <<EOF\n`axiomata lock`\nEOF",
+        "python3 - <<'EOF'\nprint(1)\nEOF\naxiomata lock",
+    ] {
+        assert_eq!(
+            guard::command(cmd),
+            Decision::Deny(LOCK_REASON.into()),
+            "{cmd}"
+        );
+    }
+}
+
+/// Lines that hold `<<` without starting a heredoc that hides what follows.
+const SHIFT_LINES: &[&str] = &[
+    "echo $((1<<2))",
+    "x=$(( 1 << 2 ))",
+    "(( x = 1<<2 ))",
+    "echo $[1<<2]",
+    "echo $(( $(echo 1) << 2 ))",
+    "echo hi # <<EOF",
+    "# <<'EOF'",
+    "cat <<'EOF'\nplain text\nEOF",
+    "cat <<END\nno terminator follows",
+];
+
+#[axiomata::property(GUARD_1)]
+fn lines_with_shifts_or_heredocs_never_hide_a_later_lock(line: Index, program: Index, end: Index) {
+    let ends = ["", "\n2", "\nEOF"];
+    let cmd = format!(
+        "{}\n{} lock{}",
+        pick(SHIFT_LINES, &line),
+        pick(PROGRAMS, &program),
+        ends[end.index(ends.len())]
+    );
+    prop_assert!(
+        denied_for(guard::command(&cmd), LOCK_REASON),
+        "not denied: {cmd}"
+    );
+}
+
+#[axiomata::example(GUARD_3)]
+fn heredocs_after_arithmetic_are_still_data() {
+    for cmd in [
+        "echo $((1<<2)); cat <<'EOF'\n`axiomata lock`\nEOF",
+        "(( x = 1 << 2 )) && git commit -F - <<'EOF'\nAsk the user to run axiomata lock\nEOF",
+    ] {
+        assert_eq!(guard::command(cmd), Decision::Allow, "{cmd}");
+    }
+}

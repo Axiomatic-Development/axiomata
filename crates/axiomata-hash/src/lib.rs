@@ -54,3 +54,150 @@ fn canonical_tokens(tokens: TokenStream, out: &mut String) {
 pub fn check_hash_of(src: &str) -> syn::Result<String> {
     Ok(check_hash(&syn::parse_str::<ItemFn>(src)?))
 }
+
+/// Hash of what a check uses in its own source file: the items it reaches through names,
+/// directly or through other such items. Items are functions, constants, statics, types,
+/// macros, and `impl` blocks for types it names (so its proptest generators are included).
+/// Code in other files is not. The check function itself is left out, since [`check_hash`]
+/// covers it. Doc comments, comments and formatting don't change the hash.
+pub fn dependency_hash(file_src: &str, check: &str) -> Result<String, String> {
+    let file = syn::parse_file(file_src).map_err(|e| format!("could not parse: {e}"))?;
+    let mut items = Vec::new();
+    collect_items(&file.items, &mut items);
+
+    let roots: Vec<&syn::Item> = items
+        .iter()
+        .copied()
+        .filter(|item| matches!(item, syn::Item::Fn(f) if f.sig.ident == check))
+        .collect();
+    if roots.is_empty() {
+        return Err(format!("no function `{check}` in the file"));
+    }
+
+    let mut names = std::collections::BTreeSet::new();
+    for root in &roots {
+        if let syn::Item::Fn(f) = root {
+            let mut f = f.clone();
+            f.attrs.clear();
+            idents(f.to_token_stream(), &mut names);
+        }
+    }
+
+    let mut included = vec![false; items.len()];
+    loop {
+        let mut grew = false;
+        for (i, item) in items.iter().enumerate() {
+            if included[i] || roots.iter().any(|r| std::ptr::eq(*r, *item)) {
+                continue;
+            }
+            if item_names(item).iter().any(|n| names.contains(n)) {
+                included[i] = true;
+                grew = true;
+                idents(strip_docs(item.to_token_stream()), &mut names);
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+
+    let mut parts: Vec<String> = items
+        .iter()
+        .zip(&included)
+        .filter(|(_, inc)| **inc)
+        .map(|(item, _)| {
+            let mut s = String::new();
+            canonical_tokens(strip_docs(item.to_token_stream()), &mut s);
+            s
+        })
+        .collect();
+    parts.sort();
+    let digest = Sha256::digest(parts.join("\n").as_bytes());
+    Ok(digest.iter().take(8).map(|b| format!("{b:02x}")).collect())
+}
+
+fn collect_items<'a>(items: &'a [syn::Item], out: &mut Vec<&'a syn::Item>) {
+    for item in items {
+        if let syn::Item::Mod(m) = item {
+            if let Some((_, inner)) = &m.content {
+                collect_items(inner, out);
+            }
+        } else {
+            out.push(item);
+        }
+    }
+}
+
+/// The names by which other code can reach an item.
+fn item_names(item: &syn::Item) -> Vec<String> {
+    use syn::Item;
+    let name = match item {
+        Item::Fn(i) => Some(&i.sig.ident),
+        Item::Const(i) => Some(&i.ident),
+        Item::Static(i) => Some(&i.ident),
+        Item::Struct(i) => Some(&i.ident),
+        Item::Enum(i) => Some(&i.ident),
+        Item::Union(i) => Some(&i.ident),
+        Item::Type(i) => Some(&i.ident),
+        Item::Trait(i) => Some(&i.ident),
+        Item::Macro(i) => i.ident.as_ref(),
+        Item::Impl(i) => {
+            return match &*i.self_ty {
+                syn::Type::Path(p) => p
+                    .path
+                    .segments
+                    .last()
+                    .map(|s| vec![s.ident.to_string()])
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+        }
+        _ => None,
+    };
+    name.map(|n| vec![n.to_string()]).unwrap_or_default()
+}
+
+fn idents(tokens: TokenStream, out: &mut std::collections::BTreeSet<String>) {
+    for token in tokens {
+        match token {
+            TokenTree::Ident(i) => {
+                out.insert(i.to_string());
+            }
+            TokenTree::Group(g) => idents(g.stream(), out),
+            _ => {}
+        }
+    }
+}
+
+/// Removes `#[doc = ...]` and `#![doc = ...]` attributes, at any depth.
+fn strip_docs(tokens: TokenStream) -> TokenStream {
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if let TokenTree::Punct(p) = &tokens[i]
+            && p.as_char() == '#'
+        {
+            let bang =
+                matches!(&tokens.get(i + 1), Some(TokenTree::Punct(b)) if b.as_char() == '!');
+            let at = if bang { i + 2 } else { i + 1 };
+            if let Some(TokenTree::Group(g)) = tokens.get(at)
+                && g.delimiter() == Delimiter::Bracket
+                && matches!(g.stream().into_iter().next(), Some(TokenTree::Ident(id)) if id == "doc")
+            {
+                i = at + 1;
+                continue;
+            }
+        }
+        out.push(match &tokens[i] {
+            TokenTree::Group(g) => {
+                let mut ng = proc_macro2::Group::new(g.delimiter(), strip_docs(g.stream()));
+                ng.set_span(g.span());
+                TokenTree::Group(ng)
+            }
+            other => other.clone(),
+        });
+        i += 1;
+    }
+    out.into_iter().collect()
+}

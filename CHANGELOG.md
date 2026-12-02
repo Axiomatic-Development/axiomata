@@ -2,6 +2,18 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org); before 1.0, any release may change things.
 
+## [Unreleased]
+
+### Lock
+- The lock now also covers what a check uses in its own file: generators (`impl` blocks for types it names), constants, statics, helper functions and macros, reached directly or through each other (CORE-11, HASH-2). A change there is reported separately from a change to the check itself. Doc comments, comments and formatting are ignored, as before.
+- Lock entries are now `check-hash:dependency-hash`. Lockfiles written by 0.0.1 still verify, with a note that their locks don't cover helpers yet. Running `axiomata lock` again upgrades them. The upgrade is one-way: 0.0.1 reports every upgraded entry as changed, so upgrade every machine and CI job that checks a repository together.
+
+### Agent guard
+- Quoted heredocs (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) are read as data, so a script or commit message that mentions `axiomata lock` is no longer denied. Unquoted heredocs are still checked for `$(...)` and backticks, because the shell runs those. A `<<` in a comment or in arithmetic (`$((1<<2))`, `((...))`, `$[...]`) doesn't start a heredoc, and a heredoc that never ends is checked as commands, so a misread can only make the guard stricter.
+
+### Known limitations
+- The lock covers helpers in the check's own file only. Helpers in other files or crates are not hashed.
+
 ## [0.0.1] - 2026-12-02
 
 The first release: axioms as code, checked with derived evidence, guarded for agents, and used on Axiomata itself.
