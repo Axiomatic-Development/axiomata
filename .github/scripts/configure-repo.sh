@@ -25,8 +25,10 @@ gh label create dependencies --repo "$repo" --color 0366D6 --description "Depend
 gh label create axiom --repo "$repo" --color FBCA04 --description "Proposes or changes an axiom" --force
 
 echo "Actions may open pull requests (release and back-merge)"
-gh api -X PUT "repos/$repo/actions/permissions/workflow" --silent \
-  -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
+if ! gh api -X PUT "repos/$repo/actions/permissions/workflow" --silent \
+  -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true; then
+  echo "  warning: allow it for the organization first (Settings > Actions > General > Workflow permissions), then run this again" >&2
+fi
 
 echo "Security features"
 gh api -X PUT "repos/$repo/private-vulnerability-reporting" --silent
