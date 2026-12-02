@@ -1,0 +1,76 @@
+# git-cliff configuration: drafts a CHANGELOG section from commit trailers.
+#
+# Every pull request into develop is squash-merged, so its title and body become
+# one commit. The body carries trailers:
+#
+#   Changelog: added | changed | deprecated | removed | fixed | security | none
+#   Axioms: CORE-11, HASH-2        (optional)
+#   Breaking: what breaks and how to migrate   (optional)
+#
+# Commits without a Changelog trailer (or with `none`) are left out. The release
+# workflow renders the groups with this file, then .github/scripts/release.py
+# places them under the version heading in CHANGELOG.md. See CONTRIBUTING.md.
+
+[changelog]
+header = ""
+body = """
+{%- set_global breaking = [] -%}
+{%- for commit in commits -%}
+  {%- for line in commit.message | split(pat="\n") -%}
+    {%- if line is starting_with("Breaking:") -%}
+      {%- set_global breaking = breaking | concat(with=line | trim_start_matches(pat="Breaking:") | trim) -%}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endfor -%}
+{%- if breaking | length > 0 %}
+### Breaking changes
+{% for item in breaking %}
+- {{ item | upper_first }}
+{%- endfor %}
+{% endif -%}
+{%- for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+{%- set_global axioms = "" -%}
+{%- for line in commit.message | split(pat="\n") -%}
+  {%- if line is starting_with("Axioms:") -%}
+    {%- set value = line | trim_start_matches(pat="Axioms:") | trim -%}
+    {%- if value | lower != "none" -%}{%- set_global axioms = value -%}{%- endif -%}
+  {%- endif -%}
+{%- endfor %}
+- {{ commit.message | split(pat="\n") | first | trim | upper_first }}
+  {%- if commit.remote.username %} by @{{ commit.remote.username }}{% endif %}
+  {%- if axioms %} ({{ axioms }}){% endif %}
+{%- endfor %}
+{% endfor %}
+"""
+trim = true
+footer = ""
+
+[git]
+conventional_commits = false
+filter_unconventional = false
+split_commits = false
+protect_breaking_commits = false
+filter_commits = true
+tag_pattern = "^v[0-9]"
+topo_order = false
+sort_commits = "oldest"
+commit_preprocessors = [
+  { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/Axiomatic-Development/axiomata/pull/${1}))" },
+]
+commit_parsers = [
+  { message = "^Release v", skip = true },
+  { message = "^Merge ", skip = true },
+  { message = '(?mi)^Changelog:[ \t]*none[ \t]*$', skip = true },
+  { message = '(?mi)^Changelog:[ \t]*added[ \t]*$', group = "<!-- 0 -->Added" },
+  { message = '(?mi)^Changelog:[ \t]*changed[ \t]*$', group = "<!-- 1 -->Changed" },
+  { message = '(?mi)^Changelog:[ \t]*deprecated[ \t]*$', group = "<!-- 2 -->Deprecated" },
+  { message = '(?mi)^Changelog:[ \t]*removed[ \t]*$', group = "<!-- 3 -->Removed" },
+  { message = '(?mi)^Changelog:[ \t]*fixed[ \t]*$', group = "<!-- 4 -->Fixed" },
+  { message = '(?mi)^Changelog:[ \t]*security[ \t]*$', group = "<!-- 5 -->Security" },
+]
+
+[remote.github]
+owner = "Axiomatic-Development"
+repo = "axiomata"
