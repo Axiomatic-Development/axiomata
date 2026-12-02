@@ -1,8 +1,17 @@
 name: Release
 
+# Runs on every push to master. When the workspace version has no tag yet (a release
+# pull request was just merged), it verifies the commit, builds the binaries, tags it,
+# publishes the GitHub release and opens a pull request merging master back into develop.
+
 on:
   push:
-    tags: ["v*"]
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -11,29 +20,50 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  plan:
+    name: Is there a version to release?
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        run: |
+          version=$(python3 -c 'import sys; sys.path.insert(0, ".github/scripts"); import release; print(release.workspace_version())')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "v$version is already released; nothing to do."
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "Releasing v$version."
+          fi
+
   verify:
-    name: Verify the tagged commit
+    name: Verify the release commit
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
-      - name: Tag matches the workspace version
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "axiomata-cli") | .version')
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match workspace version v$version"
-            exit 1
-          fi
       - name: Tests
         run: cargo test --workspace --locked
       - name: Axioms
         run: cargo run -q -p axiomata-cli -- check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: manifest
+          path: .axiomata/manifest.json
 
   build:
     name: Build ${{ matrix.target }}
-    needs: verify
+    needs: [plan, verify]
     strategy:
       matrix:
         include:
@@ -52,8 +82,10 @@ jobs:
         run: cargo build --release --locked -p axiomata-cli --target ${{ matrix.target }}
       - name: Package
         shell: bash
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          name="axiomata-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="axiomata-${TAG}-${{ matrix.target }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/axiomata" README.md LICENSE-MIT LICENSE-APACHE "$name/"
           tar czf "$name.tar.gz" "$name"
@@ -64,26 +96,63 @@ jobs:
           path: axiomata-*.tar.gz*
 
   release:
-    name: Publish the release
-    needs: build
+    name: Tag and publish v${{ needs.plan.outputs.version }}
+    needs: [plan, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: "*-*"
           merge-multiple: true
-      - name: Release notes from the changelog
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          awk -v v="$version" 'index($0, "## [" v "]") == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md > notes.md
-          test -s notes.md
-      - name: Create the release
+      - uses: actions/download-artifact@v8
+        with:
+          name: manifest
+          path: ${{ runner.temp }}/manifest
+
+      - name: Write the release notes
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          .github/scripts/previous-manifest.sh "$previous" "$RUNNER_TEMP/previous.json"
+          python3 .github/scripts/release.py axiom-report "$RUNNER_TEMP/previous.json" "$RUNNER_TEMP/manifest/manifest.json" \
+            --previous-label "$previous" > "$RUNNER_TEMP/report.md"
+          python3 .github/scripts/release.py notes "$VERSION" --report "$RUNNER_TEMP/report.md" --previous "$previous" > "$RUNNER_TEMP/notes.md"
+          cp "$RUNNER_TEMP/manifest/manifest.json" dist/axiomata-manifest.json
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        # NOTE: the release creates the tag. A tag pushed with the workflow token wouldn't trigger workflows, so nothing waits on it.
         run: |
           prerelease=""
-          case "$GITHUB_REF_NAME" in v0.*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --title "Axiomata $GITHUB_REF_NAME" --notes-file notes.md $prerelease
+          case "$TAG" in v0.*) prerelease="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Axiomata $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" $prerelease
+
+      - name: Open the pull request merging master back into develop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          if [ "$(git rev-list --count origin/develop..origin/master)" = "0" ]; then
+            echo "develop already contains master."
+            exit 0
+          fi
+          url=$(gh pr create --base develop --head master --title "Merge $TAG back into develop" \
+            --body "Brings the $TAG release commit (version bump and changelog) back into develop. Merge it with a merge commit." \
+            --label release)
+          gh pr merge "$url" --auto --merge || echo "Auto-merge isn't available; merge $url by hand."

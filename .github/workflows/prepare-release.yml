@@ -1,0 +1,116 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.2.0. Leave blank to infer it from the Changelog trailers."
+        required: false
+        default: ""
+      from:
+        description: "Branch to release from: develop for a normal release, master for a hotfix."
+        type: choice
+        options: [develop, master]
+        default: develop
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Open the release pull request
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.from }}
+          fetch-depth: 0
+      - name: Install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff
+
+      - name: Choose the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version=$(python3 .github/scripts/release.py next-version --version "$INPUT_VERSION")
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          if git ls-remote --exit-code origin "refs/heads/release/v$version" "refs/tags/v$version" >/dev/null; then
+            echo "::error::release/v$version or v$version already exists"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version (previous: $previous)"
+
+      - name: Bump the version and write the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git switch -c "release/v$VERSION"
+          python3 .github/scripts/release.py bump "$VERSION"
+          cargo update --workspace
+          git cliff --unreleased --tag "v$VERSION" --github-token "$GITHUB_TOKEN" --output "$RUNNER_TEMP/draft.md"
+          python3 .github/scripts/release.py changelog "$VERSION" "$RUNNER_TEMP/draft.md"
+
+      - name: Check the axioms and draft the axiom report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          cargo run -q -p axiomata-cli -- check
+          .github/scripts/previous-manifest.sh "$PREVIOUS" "$RUNNER_TEMP/previous.json"
+          python3 .github/scripts/release.py axiom-report "$RUNNER_TEMP/previous.json" .axiomata/manifest.json \
+            --previous-label "$PREVIOUS" > "$RUNNER_TEMP/report.md"
+
+      - name: Push the release branch and open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release v$VERSION"
+          git push origin "release/v$VERSION"
+
+          untrailed=$(python3 .github/scripts/release.py untrailed)
+          {
+            echo "Releases **v$VERSION**. Merging this (with a merge commit) tags the release, builds the binaries, publishes the GitHub release and opens a pull request merging master back into develop."
+            echo
+            echo "Before merging, edit \`CHANGELOG.md\` on this branch: group related entries, explain what users will notice, and say how to migrate from anything breaking. The release notes are taken from that section."
+            if [ -n "$untrailed" ]; then
+              echo
+              echo "> [!WARNING]"
+              echo "> These pull requests had no \`Changelog:\` trailer and are not in the draft:"
+              echo "$untrailed" | sed 's/^/> /'
+            fi
+            echo
+            echo "---"
+            echo
+            python3 .github/scripts/release.py notes "$VERSION" --report "$RUNNER_TEMP/report.md" --previous "$PREVIOUS"
+          } > "$RUNNER_TEMP/body.md"
+
+          gh pr create --base master --head "release/v$VERSION" \
+            --title "Release v$VERSION" --body-file "$RUNNER_TEMP/body.md" --label release
+
+      - name: Run CI on the release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        # NOTE: pull requests opened with the workflow token don't trigger workflows, so CI is dispatched explicitly.
+        run: gh workflow run ci.yml --ref "release/v$VERSION"

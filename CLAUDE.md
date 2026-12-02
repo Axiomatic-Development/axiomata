@@ -18,6 +18,11 @@ This project is built with Axiomata, and Axiomata checks itself. What must be tr
 - **Formatting and lints**: `cargo fmt --all` (STYLE-2), and `cargo clippy --workspace --all-targets` stays clean.
 - Axiom IDs are unique across the workspace (CORE-10).
 
+## Git
+
+- Work on a branch from `develop` named `feature/…`, `fix/…`, `chore/…` (or `docs/`, `ci/`, `refactor/`, `test/`, `perf/`). Pull requests go into `develop`. Never commit to `develop` or `master` directly. Releases are cut by maintainers (CONTRIBUTING.md).
+- A pull request's description becomes its squash commit. End it with trailers: `Changelog: added|changed|deprecated|removed|fixed|security|none` (required), `Axioms: CORE-11, HASH-2` (the axioms you worked on), and `Breaking: …` if users must change something.
+
 ## Commands
 
 ```sh
