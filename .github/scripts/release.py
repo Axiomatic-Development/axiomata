@@ -324,9 +324,9 @@ def cmd_check_pr(_args):
 
     if base == "develop":
         allowed = ("feature/", "fix/", "chore/", "docs/", "ci/", "refactor/", "test/", "perf/", "dependabot/")
-        if head != "master" and not head.startswith(allowed):
+        if not head.startswith(allowed):
             errors.append(f"branch '{head}' should start with one of: {', '.join(allowed)}")
-        needs_trailer = head != "master" and not bot
+        needs_trailer = not bot
     elif base == "master":
         if not re.match(r"^release/v\d+\.\d+\.\d+$", head) and not head.startswith("hotfix/"):
             errors.append(f"only release/vX.Y.Z and hotfix/* branches merge into master, not '{head}'")

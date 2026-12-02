@@ -2,7 +2,7 @@ name: Release
 
 # Runs on every push to master. When the workspace version has no tag yet (a release
 # pull request was just merged), it verifies the commit, builds the binaries, tags it,
-# publishes the GitHub release and opens a pull request merging master back into develop.
+# publishes the GitHub release and merges master back into develop (back-merge.yml).
 
 on:
   push:
@@ -101,7 +101,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -143,16 +142,8 @@ jobs:
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Axiomata $TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" $prerelease
 
-      - name: Open the pull request merging master back into develop
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          if [ "$(git rev-list --count origin/develop..origin/master)" = "0" ]; then
-            echo "develop already contains master."
-            exit 0
-          fi
-          url=$(gh pr create --base develop --head master --title "Merge $TAG back into develop" \
-            --body "Brings the $TAG release commit (version bump and changelog) back into develop. Merge it with a merge commit." \
-            --label release)
-          gh pr merge "$url" --auto --merge || echo "Auto-merge isn't available; merge $url by hand."
+  back-merge:
+    name: Back-merge
+    needs: release
+    uses: ./.github/workflows/back-merge.yml
+    secrets: inherit

@@ -90,7 +90,7 @@ jobs:
 
           untrailed=$(python3 .github/scripts/release.py untrailed)
           {
-            echo "Releases **v$VERSION**. Merging this (with a merge commit) tags the release, builds the binaries, publishes the GitHub release and opens a pull request merging master back into develop."
+            echo "Releases **v$VERSION**. Merging this (with a merge commit) tags the release, builds the binaries, publishes the GitHub release and merges master back into develop."
             echo
             echo "Before merging, edit \`CHANGELOG.md\` on this branch: group related entries, explain what users will notice, and say how to migrate from anything breaking. The release notes are taken from that section."
             if [ -n "$untrailed" ]; then

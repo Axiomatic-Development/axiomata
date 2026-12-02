@@ -22,13 +22,13 @@ feature/*  fix/*  chore/*  docs/*  ci/* ...
         ▼
      develop ──── release/vX.Y.Z ──── master ── tag vX.Y.Z, GitHub release
         ▲              merge commit        │
-        └──────── merged back ─────────────┘
+        └──── merged back by the Back-merge workflow
 ```
 
 - **develop** is the default branch. Every change lands there through a pull request from a short-lived branch named `feature/…`, `fix/…`, `chore/…`, `docs/…`, `ci/…`, `refactor/…`, `test/…` or `perf/…`.
-- Pull requests into develop are **squash-merged**. The pull request's title becomes the commit subject and its description the commit body, trailers included. The title should say what changes, in the imperative ("Lock what a check's helpers use").
+- Pull requests into develop are **squash-merged**; it's the only merge method develop allows. The pull request's title becomes the commit subject and its description the commit body, trailers included. The title should say what changes, in the imperative ("Lock what a check's helpers use").
 - **master** only moves when a release (or a hotfix) is merged, always with a merge commit. Every commit on master is a released version.
-- Both branches require CI to pass and changes to come through pull requests.
+- Both branches require CI to pass and changes to come through pull requests. The one exception is the Back-merge workflow, which pushes master's release commits into develop with a deploy key that only release jobs on master can use.
 
 ## Changelog trailers
 
@@ -64,7 +64,7 @@ Maintainers cut releases from GitHub's Actions tab:
 
 2. The workflow opens a `Release vX.Y.Z` pull request into master. It bumps the version, drafts the `CHANGELOG.md` section with [git-cliff](https://git-cliff.org) (see [cliff.toml](cliff.toml)), and previews the release notes with an axiom report. The report compares this release's axioms with the last one's: new axioms, state changes, stronger or weaker evidence.
 3. Edit `CHANGELOG.md` on the release branch until it reads well: merge related entries, add the context users need, and explain migrations.
-4. Merge the pull request with a merge commit. The **Release** workflow then verifies the commit, builds the binaries, tags `vX.Y.Z`, publishes the GitHub release (notes from the changelog section plus the axiom report) and opens a pull request merging master back into develop, set to merge itself once CI passes.
+4. Merge the pull request with a merge commit. The **Release** workflow then verifies the commit, builds the binaries, tags `vX.Y.Z`, publishes the GitHub release (notes from the changelog section plus the axiom report), then merges master back into develop. If that merge conflicts, the Back-merge run says how to resolve it on a `back-merge/vX.Y.Z` branch; run **Back-merge** from master again afterwards.
 
 ### Hotfixes
 

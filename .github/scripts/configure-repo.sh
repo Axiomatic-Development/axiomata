@@ -20,11 +20,11 @@ gh api -X PATCH "repos/$repo" --silent \
 gh repo edit "$repo" --add-topic rust,formal-verification,kani,property-based-testing,ai-agents,invariants,claude-code >/dev/null
 
 echo "Labels"
-gh label create release --repo "$repo" --color 5319E7 --description "Release and back-merge pull requests" --force
+gh label create release --repo "$repo" --color 5319E7 --description "Release pull requests" --force
 gh label create dependencies --repo "$repo" --color 0366D6 --description "Dependency updates" --force
 gh label create axiom --repo "$repo" --color FBCA04 --description "Proposes or changes an axiom" --force
 
-echo "Actions may open pull requests (release and back-merge)"
+echo "Actions may open pull requests (the release pull request)"
 if ! gh api -X PUT "repos/$repo/actions/permissions/workflow" --silent \
   -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true; then
   echo "  warning: allow it for the organization first (Settings > Actions > General > Workflow permissions), then run this again" >&2
@@ -34,6 +34,17 @@ echo "Security features"
 gh api -X PUT "repos/$repo/private-vulnerability-reporting" --silent
 gh api -X PUT "repos/$repo/vulnerability-alerts" --silent
 gh api -X PUT "repos/$repo/automated-security-fixes" --silent
+
+echo "Release environment (only jobs on master get its secrets)"
+gh api -X PUT "repos/$repo/environments/release" --silent --input - <<'JSON'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+if ! gh api "repos/$repo/environments/release/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx master; then
+  gh api -X POST "repos/$repo/environments/release/deployment-branch-policies" --silent -f name=master -f type=branch
+fi
+if ! gh secret list --repo "$repo" --env release | grep -q '^DEPLOY_KEY'; then
+  echo "  warning: no DEPLOY_KEY in the release environment; run .github/scripts/setup-deploy-key.sh" >&2
+fi
 
 echo "Rulesets"
 existing="$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"')"
