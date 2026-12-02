@@ -1,6 +1,8 @@
 # Axiomata
 
-[![CI](https://github.com/Axiomatic-Development/axiomata/actions/workflows/ci.yml/badge.svg)](https://github.com/Axiomatic-Development/axiomata/actions/workflows/ci.yml)
+[![CI](https://github.com/Axiomatic-Development/axiomata/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Axiomatic-Development/axiomata/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Axiomatic-Development/axiomata?include_prereleases&sort=semver)](https://github.com/Axiomatic-Development/axiomata/releases)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
 Axiom-driven development. You state what must be true of a project as **axioms**, in code. Agents (and people) build towards them, and `axiomata` tells you which ones hold, by what evidence, and whether any locked axiom changed without approval.
 
@@ -103,3 +105,11 @@ These are axioms themselves (STYLE-1 and STYLE-2 in `crates/axiomata-self`), so 
 | `crates/axiomata-cli` | The `axiomata` command and the library behind it, with its own axioms (CORE, GUARD, KANI) |
 | `crates/axiomata-self` | Axioms about this repository: style rules and check hashing |
 | `examples/ledger` | Worked example: a double-entry ledger |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch model, changelog trailers and how releases are cut, and [SECURITY.md](SECURITY.md) to report a vulnerability. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.

@@ -1,0 +1,6 @@
+# Reviewers requested automatically on every pull request.
+* @SheilKumar
+
+# Approving locked axioms and the release machinery stays with maintainers.
+**/axiomata.lock @SheilKumar
+/.github/ @SheilKumar
