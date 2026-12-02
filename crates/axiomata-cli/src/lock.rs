@@ -30,16 +30,17 @@ pub fn build(reports: &[AxiomReport]) -> Result<Lockfile, String> {
     let mut lock = Lockfile::default();
     for r in reports.iter().filter(|r| r.def.state == "locked") {
         if r.status == Status::Failing {
-            return Err(format!(
-                "{} is failing; fix it before locking it",
-                r.def.id
-            ));
+            return Err(format!("{} is failing; fix it before locking it", r.def.id));
         }
         lock.axioms.insert(
             r.def.id.clone(),
             LockedAxiom {
                 definition: r.definition_hash.clone(),
-                checks: r.checks.iter().map(|c| (c.path(), c.hash.clone())).collect(),
+                checks: r
+                    .checks
+                    .iter()
+                    .map(|c| (c.path(), c.hash.clone()))
+                    .collect(),
             },
         );
     }
@@ -80,21 +81,24 @@ pub fn verify(lock: &Lockfile, reports: &[AxiomReport]) -> Verdict {
             continue;
         }
         if r.definition_hash != locked.definition {
-            v.violations.push(format!("{id}'s definition changed without approval"));
+            v.violations
+                .push(format!("{id}'s definition changed without approval"));
         }
-        let current: BTreeMap<String, &str> =
-            r.checks.iter().map(|c| (c.path(), c.hash.as_str())).collect();
+        let current: BTreeMap<String, &str> = r
+            .checks
+            .iter()
+            .map(|c| (c.path(), c.hash.as_str()))
+            .collect();
         for (path, hash) in &locked.checks {
             match current.get(path) {
                 None => v.violations.push(format!("{id}: check {path} was removed")),
-                Some(h) if h != hash => {
-                    v.violations.push(format!("{id}: check {path} changed"))
-                }
+                Some(h) if h != hash => v.violations.push(format!("{id}: check {path} changed")),
                 _ => {}
             }
         }
         for path in current.keys().filter(|p| !locked.checks.contains_key(*p)) {
-            v.notes.push(format!("{id}: new check {path} is not locked yet"));
+            v.notes
+                .push(format!("{id}: new check {path} is not locked yet"));
         }
     }
 
@@ -106,7 +110,10 @@ pub fn verify(lock: &Lockfile, reports: &[AxiomReport]) -> Verdict {
             ));
         }
         if matches!(r.status, Status::Unverified | Status::Unchecked) {
-            v.notes.push(format!("{} is locked but has no passing evidence", r.def.id));
+            v.notes.push(format!(
+                "{} is locked but has no passing evidence",
+                r.def.id
+            ));
         }
     }
     v
@@ -165,7 +172,10 @@ mod tests {
     fn changed_check_is_a_violation() {
         let lock = build(&[report("A-1", "locked", &[("c", "h1")])]).unwrap();
         let now = vec![report("A-1", "locked", &[("c", "h2")])];
-        assert_eq!(verify(&lock, &now).violations, vec!["A-1: check m::c changed"]);
+        assert_eq!(
+            verify(&lock, &now).violations,
+            vec!["A-1: check m::c changed"]
+        );
     }
 
     #[test]

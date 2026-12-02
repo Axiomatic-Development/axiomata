@@ -1,11 +1,18 @@
 [workspace]
 resolver = "3"
-members = ["crates/axiomata", "crates/axiomata-macros", "crates/axiomata-cli", "examples/ledger"]
+members = ["crates/axiomata", "crates/axiomata-macros", "crates/axiomata-cli", "crates/axiomata-self", "examples/ledger"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 axiomata = { path = "crates/axiomata" }

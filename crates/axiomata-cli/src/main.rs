@@ -136,7 +136,9 @@ fn run(mode: Mode, verbose: bool) -> ExitCode {
     let verdict = lock::verify(&lockfile, &reports);
 
     write_manifest(&root, &package, &reports, &verdict, &problems);
-    print_report(&package, &reports, &verdict, &problems, kani_note, verbose, &paint);
+    print_report(
+        &package, &reports, &verdict, &problems, kani_note, verbose, &paint,
+    );
 
     let failing = reports.iter().any(|r| r.status == Status::Failing);
     if failing || !verdict.violations.is_empty() {
@@ -197,14 +199,14 @@ fn run_proofs(root: &Path, checks: &mut [CheckRecord], paint: &Paint) -> Option<
             if let Some(h) = current.take() {
                 results.push((h, true));
             }
-        } else if line.contains("VERIFICATION:- FAILED") {
-            if let Some(h) = current.take() {
-                results.push((h, false));
-            }
+        } else if line.contains("VERIFICATION:- FAILED")
+            && let Some(h) = current.take()
+        {
+            results.push((h, false));
         }
     }
     for c in checks.iter_mut().filter(|c| c.tier == "proof") {
-        // Kani names harnesses without the crate, e.g. `proofs::two_entry_transactions_balance`.
+        // NOTE: Kani names harnesses without the crate, e.g. `proofs::two_entry_transactions_balance`.
         let without_crate = c.module.split_once("::").map(|(_, m)| m).unwrap_or("");
         let harness = if without_crate.is_empty() {
             c.check.clone()
@@ -214,7 +216,8 @@ fn run_proofs(root: &Path, checks: &mut [CheckRecord], paint: &Paint) -> Option<
         if let Some((_, ok)) = results.iter().find(|(h, _)| *h == harness) {
             c.status = if *ok { "passed" } else { "failed" }.into();
             if !ok {
-                c.message = Some("Kani found a counterexample; run `cargo kani` for the trace".into());
+                c.message =
+                    Some("Kani found a counterexample; run `cargo kani` for the trace".into());
             }
         }
     }
@@ -286,9 +289,12 @@ fn print_report(
             extra.push("proposed by agent, needs review".into());
         }
         if !r.at_risk_from.is_empty() {
-            extra.push(format!("at risk: depends on failing {}", r.at_risk_from.join(", ")));
+            extra.push(format!(
+                "at risk: depends on failing {}",
+                r.at_risk_from.join(", ")
+            ));
         }
-        // Pad before painting so ANSI codes don't break alignment.
+        // NOTE: pad before painting so ANSI codes don't break alignment.
         let status_pad = " ".repeat(10usize.saturating_sub(r.status.label().len()));
         println!(
             "  {:id_w$}  {:10}  {:8}  {status}{status_pad}  {}",
@@ -341,9 +347,16 @@ fn print_report(
 
     println!();
     if verdict.violations.is_empty() {
-        println!("{} {}", paint.green("Lock ok"), paint.dim("(no unapproved changes to locked axioms)"));
+        println!(
+            "{} {}",
+            paint.green("Lock ok"),
+            paint.dim("(no unapproved changes to locked axioms)")
+        );
     } else {
-        println!("{}", paint.red("Lock violations (need approval with `axiomata lock`)"));
+        println!(
+            "{}",
+            paint.red("Lock violations (need approval with `axiomata lock`)")
+        );
         for v in &verdict.violations {
             println!("  {v}");
         }

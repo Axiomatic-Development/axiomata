@@ -121,12 +121,16 @@ pub fn load(dir: &Path) -> std::io::Result<Run> {
         if name.starts_with("registry__") {
             match serde_json::from_str::<Registry>(&text) {
                 Ok(r) => run.axioms.extend(r.axioms),
-                Err(e) => run.problems.push(format!("unreadable registry {name}: {e}")),
+                Err(e) => run
+                    .problems
+                    .push(format!("unreadable registry {name}: {e}")),
             }
         } else if name.starts_with("check__") {
             match serde_json::from_str::<CheckRecord>(&text) {
                 Ok(c) => run.checks.push(c),
-                Err(e) => run.problems.push(format!("unreadable check record {name}: {e}")),
+                Err(e) => run
+                    .problems
+                    .push(format!("unreadable check record {name}: {e}")),
             }
         }
     }
@@ -174,21 +178,25 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
             ));
             continue;
         }
-        checks_by_axiom.entry(c.axiom.clone()).or_default().push(c.clone());
+        checks_by_axiom
+            .entry(c.axiom.clone())
+            .or_default()
+            .push(c.clone());
     }
 
-    // Own status from own checks.
     let mut own: BTreeMap<String, (Status, Option<String>)> = BTreeMap::new();
     for (id, def) in &defs {
         let checks = checks_by_axiom.get(id).map(Vec::as_slice).unwrap_or(&[]);
         own.insert(id.clone(), own_status(def, checks));
     }
 
-    // Dependents, and failing dependencies reached transitively.
     let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for def in defs.values() {
         for d in &def.depends {
-            dependents.entry(d.clone()).or_default().push(def.id.clone());
+            dependents
+                .entry(d.clone())
+                .or_default()
+                .push(def.id.clone());
         }
     }
 
@@ -203,10 +211,10 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
                 if !seen.insert(d.clone()) {
                     continue;
                 }
-                if let Some((s, _)) = own.get(&d) {
-                    if *s == Status::Failing {
-                        at_risk.insert(d.clone());
-                    }
+                if let Some((s, _)) = own.get(&d)
+                    && *s == Status::Failing
+                {
+                    at_risk.insert(d.clone());
                 }
                 if let Some(dd) = defs.get(&d) {
                     stack.extend(dd.depends.iter().cloned());
@@ -371,7 +379,11 @@ mod tests {
             problems: vec![],
         };
         let (_, problems) = evaluate(&run);
-        assert!(problems.iter().any(|p| p.contains("duplicate axiom ID A-1")));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("duplicate axiom ID A-1"))
+        );
     }
 
     #[test]

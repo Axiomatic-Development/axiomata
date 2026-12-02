@@ -8,8 +8,16 @@ use crate::axioms::*;
 fn two_entry_transactions_balance() {
     use crate::ledger::*;
     let entries = vec![
-        Entry { account: AccountId(kani::any()), side: Side::Debit, amount: kani::any() },
-        Entry { account: AccountId(kani::any()), side: Side::Credit, amount: kani::any() },
+        Entry {
+            account: AccountId(kani::any()),
+            side: Side::Debit,
+            amount: kani::any(),
+        },
+        Entry {
+            account: AccountId(kani::any()),
+            side: Side::Credit,
+            amount: kani::any(),
+        },
     ];
     if let Ok(t) = Transaction::new(entries) {
         assert_eq!(t.debits(), t.credits());

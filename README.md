@@ -60,6 +60,14 @@ axiomata lock         # approve the current locked axioms (writes axiomata.lock)
 
 Proofs run only when [Kani](https://github.com/model-checking/kani) is installed (`cargo install --locked kani-verifier && cargo kani setup`). Otherwise they show as not run.
 
+## Conventions
+
+These are axioms themselves (STYLE-1 and STYLE-2 in `crates/axiomata-self`), so `axiomata check` there enforces them.
+
+- **Formatting**: rustfmt with the repository's `rustfmt.toml`. Run `cargo fmt --all`.
+- **Comments**: doc comments (`///`, `//!`) are always fine. Any other comment must start with `TODO:`, `NOTE:`, `CRITICAL:` or `SAFETY:`. A comment line directly below an approved one continues it.
+- **Lints**: `cargo clippy --workspace --all-targets` stays clean, and `unsafe` is forbidden.
+
 ## Layout
 
 | Path | What |
@@ -67,4 +75,5 @@ Proofs run only when [Kani](https://github.com/model-checking/kani) is installed
 | `crates/axiomata` | The library: axiom types, runtime for recording results |
 | `crates/axiomata-macros` | `axioms!`, `#[example]`, `#[property]`, `#[proof]` |
 | `crates/axiomata-cli` | The `axiomata` command |
+| `crates/axiomata-self` | Axioms about this repository, checked with Axiomata |
 | `examples/ledger` | Worked example: a double-entry ledger |

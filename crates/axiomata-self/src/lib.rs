@@ -1,0 +1,41 @@
+//! Axioms about the Axiomata repository itself, checked with Axiomata.
+//!
+//! Run `axiomata check` in this crate's directory.
+
+pub mod comments;
+
+#[cfg(test)]
+mod checks;
+
+use std::path::PathBuf;
+
+axiomata::axioms! {
+    /// Every non-doc comment in the workspace's Rust code begins with an approved keyword
+    /// (`TODO:`, `NOTE:`, `CRITICAL:`, `SAFETY:`). A line comment directly below an approved
+    /// one continues it. Doc comments are always allowed.
+    pub STYLE_1: invariant {
+        state: locked,
+        formal: "∀ c ∈ comments(workspace) : doc(c) ∨ approved(c) ∨ continues(c)",
+        why: "Comments that restate the code go stale. Only what the code can't say is kept, and the keyword says why it's there.",
+    }
+
+    /// All Rust code in the workspace is formatted with rustfmt, using the repository's `rustfmt.toml`.
+    pub STYLE_2: invariant {
+        state: locked,
+        why: "One format means diffs show only real changes, for people and agents alike.",
+    }
+}
+
+/// The workspace root: the nearest ancestor whose Cargo.toml declares `[workspace]`.
+pub fn workspace_root() -> PathBuf {
+    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    loop {
+        let manifest = dir.join("Cargo.toml");
+        if std::fs::read_to_string(&manifest).is_ok_and(|s| s.contains("[workspace]")) {
+            return dir;
+        }
+        if !dir.pop() {
+            panic!("no workspace root above {}", env!("CARGO_MANIFEST_DIR"));
+        }
+    }
+}

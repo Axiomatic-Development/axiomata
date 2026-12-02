@@ -33,20 +33,31 @@ impl Arbitrary for Transaction {
     type Parameters = ();
     type Strategy = BoxedStrategy<Self>;
     fn arbitrary_with(_: ()) -> Self::Strategy {
-        prop::collection::vec((any::<AccountId>(), any::<AccountId>(), 1u64..1_000_000), 1..5)
-            .prop_map(|transfers| {
-                let entries = transfers
-                    .into_iter()
-                    .flat_map(|(from, to, amount)| {
-                        [
-                            Entry { account: to, side: Side::Debit, amount },
-                            Entry { account: from, side: Side::Credit, amount },
-                        ]
-                    })
-                    .collect();
-                Transaction::new(entries).expect("transfers always balance")
-            })
-            .boxed()
+        prop::collection::vec(
+            (any::<AccountId>(), any::<AccountId>(), 1u64..1_000_000),
+            1..5,
+        )
+        .prop_map(|transfers| {
+            let entries = transfers
+                .into_iter()
+                .flat_map(|(from, to, amount)| {
+                    [
+                        Entry {
+                            account: to,
+                            side: Side::Debit,
+                            amount,
+                        },
+                        Entry {
+                            account: from,
+                            side: Side::Credit,
+                            amount,
+                        },
+                    ]
+                })
+                .collect();
+            Transaction::new(entries).expect("transfers always balance")
+        })
+        .boxed()
     }
 }
 
@@ -68,7 +79,13 @@ fn constructed_transactions_balance(entries: Vec<Entry>) {
 #[axiomata::example(LEDGER_1)]
 fn unbalanced_transaction_is_rejected() {
     let result = Transaction::new(vec![Entry::debit(1, 100), Entry::credit(2, 90)]);
-    assert_eq!(result, Err(TransactionError::Unbalanced { debits: 100, credits: 90 }));
+    assert_eq!(
+        result,
+        Err(TransactionError::Unbalanced {
+            debits: 100,
+            credits: 90
+        })
+    );
 }
 
 #[axiomata::property(LEDGER_2)]

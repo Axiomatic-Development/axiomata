@@ -38,6 +38,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "axiomata-self"
+version = "0.1.0"
+dependencies = [
+ "axiomata",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

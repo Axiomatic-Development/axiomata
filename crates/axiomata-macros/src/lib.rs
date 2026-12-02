@@ -1,7 +1,7 @@
 //! Procedural macros for axiomata. Use them through the `axiomata` crate.
 
 use proc_macro::TokenStream;
-use proc_macro2::{Span, TokenStream as TokenStream2};
+use proc_macro2::{Delimiter, Spacing, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use sha2::{Digest, Sha256};
 use syn::parse::{Parse, ParseStream};
@@ -10,10 +10,6 @@ use syn::{
     Attribute, Expr, ExprLit, FnArg, Ident, ItemFn, Lit, LitStr, Meta, Path, Token, Visibility,
     braced, bracketed, parse_macro_input,
 };
-
-// ---------------------------------------------------------------------------
-// axioms! { ... }
-// ---------------------------------------------------------------------------
 
 struct AxiomDef {
     docs: Vec<String>,
@@ -55,10 +51,12 @@ impl Parse for AxiomDef {
                     "only doc comments are allowed on an axiom",
                 ));
             }
-            if let Meta::NameValue(nv) = &attr.meta {
-                if let Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) = &nv.value {
-                    docs.push(s.value());
-                }
+            if let Meta::NameValue(nv) = &attr.meta
+                && let Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
+                }) = &nv.value
+            {
+                docs.push(s.value());
             }
             doc_attrs.push(attr);
         }
@@ -101,7 +99,9 @@ impl Parse for AxiomDef {
                 "id" => def.id = Some(body.parse()?),
                 "state" => {
                     let v: Ident = body.parse()?;
-                    if !["proposed", "accepted", "locked", "retired"].contains(&v.to_string().as_str()) {
+                    if !["proposed", "accepted", "locked", "retired"]
+                        .contains(&v.to_string().as_str())
+                    {
                         return Err(syn::Error::new_spanned(
                             v,
                             "state is one of `proposed`, `accepted`, `locked`, `retired`",
@@ -202,7 +202,12 @@ pub fn axioms(input: TokenStream) -> TokenStream {
     let mut items = Vec::new();
     let mut names = Vec::new();
     for def in &block.defs {
-        let AxiomDef { doc_attrs, vis, name, .. } = def;
+        let AxiomDef {
+            doc_attrs,
+            vis,
+            name,
+            ..
+        } = def;
         let id = def
             .id
             .as_ref()
@@ -265,25 +270,62 @@ pub fn axioms(input: TokenStream) -> TokenStream {
     .into()
 }
 
-// ---------------------------------------------------------------------------
-// Check attributes: #[example(A)], #[property(A)], #[proof(A)]
-// ---------------------------------------------------------------------------
-
 struct AxiomList(Vec<Path>);
 
 impl Parse for AxiomList {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let paths: Punctuated<Path, Token![,]> = Punctuated::parse_terminated(input)?;
         if paths.is_empty() {
-            return Err(input.error("name the axiom(s) this check supports, e.g. `#[property(LEDGER_1)]`"));
+            return Err(
+                input.error("name the axiom(s) this check supports, e.g. `#[property(LEDGER_1)]`")
+            );
         }
         Ok(AxiomList(paths.into_iter().collect()))
     }
 }
 
+/// Hash of a check's meaning, for the lockfile. Changes that can't weaken a check are
+/// ignored: whitespace, comments, doc comments, and trailing commas (which rustfmt adds and
+/// removes).
 fn hash(item: &ItemFn) -> String {
-    let digest = Sha256::digest(item.to_token_stream().to_string().as_bytes());
+    let mut item = item.clone();
+    item.attrs.retain(|a| !a.path().is_ident("doc"));
+    let mut canonical = String::new();
+    canonical_tokens(item.to_token_stream(), &mut canonical);
+    let digest = Sha256::digest(canonical.as_bytes());
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn canonical_tokens(tokens: TokenStream2, out: &mut String) {
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    let last = tokens.len().saturating_sub(1);
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            TokenTree::Group(g) => {
+                let (open, close) = match g.delimiter() {
+                    Delimiter::Parenthesis => ("(", ")"),
+                    Delimiter::Brace => ("{", "}"),
+                    Delimiter::Bracket => ("[", "]"),
+                    Delimiter::None => ("", ""),
+                };
+                out.push_str(open);
+                canonical_tokens(g.stream(), out);
+                out.push_str(close);
+                out.push(' ');
+            }
+            TokenTree::Punct(p) if p.as_char() == ',' && i == last => {}
+            TokenTree::Punct(p) => {
+                out.push(p.as_char());
+                if p.spacing() == Spacing::Alone {
+                    out.push(' ');
+                }
+            }
+            other => {
+                out.push_str(&other.to_string());
+                out.push(' ');
+            }
+        }
+    }
 }
 
 fn meta(item: &ItemFn, tier: &str) -> TokenStream2 {
@@ -333,7 +375,12 @@ pub fn example(attr: TokenStream, item: TokenStream) -> TokenStream {
         return err;
     }
     let meta = meta(&item, "Example");
-    let ItemFn { attrs, vis, sig, block } = &item;
+    let ItemFn {
+        attrs,
+        vis,
+        sig,
+        block,
+    } = &item;
     quote! {
         #[test]
         #(#attrs)*
@@ -386,7 +433,12 @@ pub fn property(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     }
     let meta = meta(&item, "Property");
-    let ItemFn { attrs, vis, sig, block } = &item;
+    let ItemFn {
+        attrs,
+        vis,
+        sig,
+        block,
+    } = &item;
     let ident = &sig.ident;
     quote! {
         #[test]
@@ -433,7 +485,12 @@ pub fn proof(attr: TokenStream, item: TokenStream) -> TokenStream {
         return err;
     }
     let meta = meta(&item, "Proof");
-    let ItemFn { attrs, vis, sig, block } = &item;
+    let ItemFn {
+        attrs,
+        vis,
+        sig,
+        block,
+    } = &item;
     let stub = format_ident!("__axiomata_proof_{}", sig.ident);
     quote! {
         #[cfg(kani)]
@@ -449,4 +506,38 @@ pub fn proof(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(src: &str) -> String {
+        hash(&syn::parse_str::<ItemFn>(src).unwrap())
+    }
+
+    #[test]
+    fn formatting_and_trailing_commas_do_not_change_the_hash() {
+        let a = h("fn c() { let e = vec![E { a: 1, b: 2 }]; f(x, y); }");
+        let b = h(
+            "fn c() {\n    let e = vec![\n        E {\n            a: 1,\n            b: 2,\n        },\n    ];\n    f(x, y,);\n}",
+        );
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn doc_comments_do_not_change_the_hash() {
+        assert_eq!(
+            h("fn c() { f(); }"),
+            h("/// Explains the check.\nfn c() { f(); }")
+        );
+    }
+
+    #[test]
+    fn changes_in_meaning_change_the_hash() {
+        let base = h("fn c() { assert_eq!(a, b); }");
+        assert_ne!(base, h("fn c() { assert!(a >= b); }"));
+        assert_ne!(base, h("#[ignore] fn c() { assert_eq!(a, b); }"));
+        assert_ne!(h("fn c() { a::b(); }"), h("fn c() { a::c(); }"));
+    }
 }

@@ -24,17 +24,24 @@ pub struct Entry {
 
 impl Entry {
     pub fn debit(account: u32, amount: u64) -> Self {
-        Entry { account: AccountId(account), side: Side::Debit, amount }
+        Entry {
+            account: AccountId(account),
+            side: Side::Debit,
+            amount,
+        }
     }
 
     pub fn credit(account: u32, amount: u64) -> Self {
-        Entry { account: AccountId(account), side: Side::Credit, amount }
+        Entry {
+            account: AccountId(account),
+            side: Side::Credit,
+            amount,
+        }
     }
 }
 
-// `repr(u8)` works around a Kani 0.68 crash: without it the niche used by
-// `Result<_, TransactionError>` doesn't fit in u64, and Kani panics compiling it.
-// Fixed upstream (model-checking/kani#5024, PR #5066); remove after Kani 0.68.
+// TODO: remove `repr(u8)` once past Kani 0.68. It works around a Kani crash: without it
+// the niche used by `Result<_, TransactionError>` doesn't fit in u64 (model-checking/kani#5024).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TransactionError {

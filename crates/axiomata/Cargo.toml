@@ -9,3 +9,6 @@ license.workspace = true
 axiomata-macros.workspace = true
 proptest.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

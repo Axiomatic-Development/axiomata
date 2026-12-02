@@ -1,0 +1,13 @@
+[package]
+name = "axiomata-self"
+description = "Axioms about the Axiomata repository itself, checked with Axiomata."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axiomata.workspace = true
+
+[lints]
+workspace = true
