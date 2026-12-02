@@ -13,24 +13,29 @@ Axiomata is developed with Axiomata: every feature lands with the axioms it must
 
 ## Phase 1: Self-hosting
 
-Axiomata states its own axioms and checks them with itself.
+Axiomata states its own axioms and checks them with itself. `axiomata check` at the
+repository root checks everything.
 
-- Axioms for the core rules: tier derivation, status rules, at-risk transitivity, lock
-  round-trip (`verify(build(r), r)` has no violations), hash sensitivity, ID uniqueness,
-  manifest shape.
-- Stack assumptions made explicit, e.g. "Kani reports each harness as `Checking harness X`
-  then `VERIFICATION:- SUCCESSFUL|FAILED`". When a Kani upgrade changes that, an assumption
-  breaks visibly instead of results going quietly wrong.
-- **Workspace mode**: `axiomata check` at a workspace root covers all members, or the
-  members you choose.
+Done:
+- **Core rules as axioms** (CORE-1 to CORE-10 in `axiomata-cli`): tier derivation, status
+  rules, at-risk transitivity, lock round-trip, lock violations, definition hashing, Kani
+  attribution, workspace scope, unique IDs. Mostly property checks.
+- **Stack assumption KANI-1**: the Kani output format the proof tier relies on.
+- **Style rules** STYLE-1 (comments) and STYLE-2 (rustfmt), locked; **HASH-1** for check hashing.
+- **Workspace mode**: a run covers the package it's in, every member at the root, or members
+  named with `-p`. Each package keeps its own lockfile.
+
+What self-hosting caught so far:
+- rustfmt's trailing commas tripped the lock. Check hashes now ignore formatting (HASH-1).
+- Workspace mode's first run found two packages declaring STACK-1. Duplicate IDs now fail
+  the run (CORE-10).
+
+Still to do:
 - **Compile-fail evidence**: "a check naming a missing axiom does not compile" needs
-  compile-fail tests (trybuild). This becomes a new kind of evidence, the type-level tier
-  that is missing today.
-- **Started**: STYLE-1 (comment rule) and STYLE-2 (rustfmt) in `crates/axiomata-self`.
-  Self-hosting already caught a flaw: check hashes changed when rustfmt added trailing
-  commas. Hashes now ignore formatting, comments, doc comments and trailing commas.
+  compile-fail tests (trybuild). A new kind of evidence: the type-level tier.
 - **Scan evidence**: STYLE-1 checks every file, which is exhaustive over the codebase and so
   stronger than an example, but it's recorded as `example`. It needs its own evidence kind.
+- **Command-level checks**: exit codes and report output are checked by hand, not by axioms.
 - **Trust root**: Axiomata can't be the only witness for itself. Every check still fails
   under plain `cargo test`, so cargo stays an independent judge.
 

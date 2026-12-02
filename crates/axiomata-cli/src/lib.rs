@@ -1,0 +1,99 @@
+//! The library behind the `axiomata` command: loading a run's results, working out status,
+//! the lockfile, Kani results and workspace scope. Its rules are stated as axioms below and
+//! checked with Axiomata itself.
+
+pub mod kani;
+pub mod lock;
+pub mod model;
+pub mod workspace;
+
+#[cfg(test)]
+mod checks;
+
+axiomata::axioms! {
+    /// Kani prints `Checking harness <path>...` before each harness, then
+    /// `VERIFICATION:- SUCCESSFUL` or `VERIFICATION:- FAILED` for it, where `<path>` is the
+    /// harness's module path without the crate name.
+    pub KANI_1: assumption {
+        state: locked,
+        why: "Proof results are read from Kani's text output. If the format changes, proofs would quietly show as not run.",
+    }
+
+    /// An axiom's tier is the strongest tier among its passing checks
+    /// (example < property < proof). With no passing check it has no tier.
+    pub CORE_1: invariant {
+        state: locked,
+        formal: "tier(a) = max { tier(c) | c ∈ checks(a), passed(c) }",
+        why: "Tiers are derived from evidence, never declared, so they can't overstate it.",
+    }
+
+    /// An axiom that isn't retired is failing exactly when at least one of its checks failed,
+    /// whatever its other checks or its kind.
+    pub CORE_2: invariant {
+        state: locked,
+        formal: "¬retired(a) ⇒ (status(a) = failing ⇔ ∃ c ∈ checks(a) : failed(c))",
+        why: "One failing check is enough to doubt an axiom; passing checks can't outvote it.",
+    }
+
+    /// Without failing checks, an assumption is assumed, and an invariant holds if a check
+    /// passed, is unchecked if it has checks but none ran, and is unverified if it has none.
+    /// A retired axiom is retired.
+    pub CORE_3: invariant {
+        state: locked,
+        depends: [CORE_2],
+        why: "Every axiom gets exactly one status, and the absence of evidence is visible.",
+    }
+
+    /// An axiom is at risk from exactly the failing axioms reachable through its dependencies.
+    pub CORE_4: invariant {
+        state: locked,
+        depends: [CORE_2],
+        formal: "at_risk(a) = { b ∈ deps⁺(a) | status(b) = failing }",
+        why: "A broken foundation should be visible on everything built on it.",
+    }
+
+    /// A fresh lock verifies: writing a lockfile for the current state, reading it back and
+    /// verifying the same state finds no violations.
+    pub CORE_5: invariant {
+        state: locked,
+        formal: "¬∃ locked failing ⇒ violations(verify(parse(write(build(R))), R)) = ∅",
+        why: "Approving the current state must never itself look like an unapproved change.",
+    }
+
+    /// Any change to a locked axiom is a violation: changing its definition, changing or
+    /// removing one of its checks, unlocking it, or removing it. Adding a check is not.
+    pub CORE_6: invariant {
+        state: locked,
+        depends: [CORE_7],
+        why: "Locked axioms are the goalposts; nobody, agent or person, moves them without approval.",
+    }
+
+    /// A definition hash depends on the axiom's kind, statement, formal statement and set of
+    /// dependencies, and on nothing else.
+    pub CORE_7: invariant {
+        state: locked,
+        why: "Rewording the rationale is harmless; changing what is claimed is not.",
+    }
+
+    /// Kani's result for a harness is given to the proof check with that harness's path, and
+    /// to no other check. Proofs Kani didn't report stay as they were.
+    pub CORE_8: invariant {
+        state: locked,
+        depends: [KANI_1],
+        why: "A proof result credited to the wrong check would be false evidence.",
+    }
+
+    /// Run in a package's directory, a check covers only that package. Run at a workspace root
+    /// that isn't a package, it covers every member, or only those chosen with `-p`.
+    pub CORE_9: invariant {
+        state: locked,
+        why: "What a run covers must be predictable from where it's run.",
+    }
+
+    /// Axiom IDs are unique across the packages checked: a second axiom with the same ID is
+    /// reported with both locations, and the run fails.
+    pub CORE_10: invariant {
+        state: locked,
+        why: "An ID names one claim. Found by workspace mode's first run, when two packages both declared STACK-1.",
+    }
+}

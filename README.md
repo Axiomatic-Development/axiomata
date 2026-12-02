@@ -50,19 +50,22 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 ```sh
 cargo install --path crates/axiomata-cli    # installs the `axiomata` command
-cd examples/ledger
-axiomata check        # run every check and report; exits 1 on failure or lock violation
-axiomata check -v     # also show formal statements and each check
-axiomata lock         # approve the current locked axioms (writes axiomata.lock)
+axiomata check                 # at the workspace root: every member
+axiomata check -p ledger       # only the named member(s)
+cd examples/ledger && axiomata check   # in a package: just that package
+axiomata check -v              # also show formal statements and each check
+axiomata lock                  # approve the current locked axioms (writes axiomata.lock)
 ```
 
-`axiomata check` writes `.axiomata/manifest.json`: every axiom with its status, tier, checks, dependencies and dependents. Other tools (the future IDE) read this file.
+`check` exits 1 if an axiom is failing, a locked axiom changed without approval, or two axioms share an ID. Axiom IDs must be unique across the workspace. Each package keeps its own `axiomata.lock`. `--workspace` covers every member wherever it's run.
+
+`axiomata check` writes `.axiomata/manifest.json`: every axiom with its package, status, tier, checks, dependencies and dependents. Other tools (the future IDE) read this file.
 
 Proofs run only when [Kani](https://github.com/model-checking/kani) is installed (`cargo install --locked kani-verifier && cargo kani setup`). Otherwise they show as not run.
 
 ## Conventions
 
-These are axioms themselves (STYLE-1 and STYLE-2 in `crates/axiomata-self`), so `axiomata check` there enforces them.
+These are axioms themselves (STYLE-1 and STYLE-2 in `crates/axiomata-self`), so `axiomata check` enforces them.
 
 - **Formatting**: rustfmt with the repository's `rustfmt.toml`. Run `cargo fmt --all`.
 - **Comments**: doc comments (`///`, `//!`) are always fine. Any other comment must start with `TODO:`, `NOTE:`, `CRITICAL:` or `SAFETY:`. A comment line directly below an approved one continues it.
@@ -74,6 +77,7 @@ These are axioms themselves (STYLE-1 and STYLE-2 in `crates/axiomata-self`), so 
 |---|---|
 | `crates/axiomata` | The library: axiom types, runtime for recording results |
 | `crates/axiomata-macros` | `axioms!`, `#[example]`, `#[property]`, `#[proof]` |
-| `crates/axiomata-cli` | The `axiomata` command |
-| `crates/axiomata-self` | Axioms about this repository, checked with Axiomata |
+| `crates/axiomata-hash` | Hashes checks by meaning, for the lockfile |
+| `crates/axiomata-cli` | The `axiomata` command, and the library behind it (with its own axioms, CORE-1 to CORE-10) |
+| `crates/axiomata-self` | Axioms about this repository: style rules and check hashing |
 | `examples/ledger` | Worked example: a double-entry ledger |

@@ -1,9 +1,8 @@
 //! Procedural macros for axiomata. Use them through the `axiomata` crate.
 
 use proc_macro::TokenStream;
-use proc_macro2::{Delimiter, Spacing, Span, TokenStream as TokenStream2, TokenTree};
-use quote::{ToTokens, format_ident, quote, quote_spanned};
-use sha2::{Digest, Sha256};
+use proc_macro2::{Span, TokenStream as TokenStream2};
+use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{
@@ -284,54 +283,10 @@ impl Parse for AxiomList {
     }
 }
 
-/// Hash of a check's meaning, for the lockfile. Changes that can't weaken a check are
-/// ignored: whitespace, comments, doc comments, and trailing commas (which rustfmt adds and
-/// removes).
-fn hash(item: &ItemFn) -> String {
-    let mut item = item.clone();
-    item.attrs.retain(|a| !a.path().is_ident("doc"));
-    let mut canonical = String::new();
-    canonical_tokens(item.to_token_stream(), &mut canonical);
-    let digest = Sha256::digest(canonical.as_bytes());
-    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
-}
-
-fn canonical_tokens(tokens: TokenStream2, out: &mut String) {
-    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
-    let last = tokens.len().saturating_sub(1);
-    for (i, token) in tokens.iter().enumerate() {
-        match token {
-            TokenTree::Group(g) => {
-                let (open, close) = match g.delimiter() {
-                    Delimiter::Parenthesis => ("(", ")"),
-                    Delimiter::Brace => ("{", "}"),
-                    Delimiter::Bracket => ("[", "]"),
-                    Delimiter::None => ("", ""),
-                };
-                out.push_str(open);
-                canonical_tokens(g.stream(), out);
-                out.push_str(close);
-                out.push(' ');
-            }
-            TokenTree::Punct(p) if p.as_char() == ',' && i == last => {}
-            TokenTree::Punct(p) => {
-                out.push(p.as_char());
-                if p.spacing() == Spacing::Alone {
-                    out.push(' ');
-                }
-            }
-            other => {
-                out.push_str(&other.to_string());
-                out.push(' ');
-            }
-        }
-    }
-}
-
 fn meta(item: &ItemFn, tier: &str) -> TokenStream2 {
     let name = item.sig.ident.to_string();
     let tier = Ident::new(tier, Span::call_site());
-    let h = hash(item);
+    let h = axiomata_hash::check_hash(item);
     let span = item.sig.ident.span();
     let location = quote_spanned! {span=> file: ::core::file!(), line: ::core::line!(), };
     quote! {
@@ -506,38 +461,4 @@ pub fn proof(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     }
     .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn h(src: &str) -> String {
-        hash(&syn::parse_str::<ItemFn>(src).unwrap())
-    }
-
-    #[test]
-    fn formatting_and_trailing_commas_do_not_change_the_hash() {
-        let a = h("fn c() { let e = vec![E { a: 1, b: 2 }]; f(x, y); }");
-        let b = h(
-            "fn c() {\n    let e = vec![\n        E {\n            a: 1,\n            b: 2,\n        },\n    ];\n    f(x, y,);\n}",
-        );
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn doc_comments_do_not_change_the_hash() {
-        assert_eq!(
-            h("fn c() { f(); }"),
-            h("/// Explains the check.\nfn c() { f(); }")
-        );
-    }
-
-    #[test]
-    fn changes_in_meaning_change_the_hash() {
-        let base = h("fn c() { assert_eq!(a, b); }");
-        assert_ne!(base, h("fn c() { assert!(a >= b); }"));
-        assert_ne!(base, h("#[ignore] fn c() { assert_eq!(a, b); }"));
-        assert_ne!(h("fn c() { a::b(); }"), h("fn c() { a::c(); }"));
-    }
 }

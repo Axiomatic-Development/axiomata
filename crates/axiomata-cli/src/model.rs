@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// An axiom as recorded by the `axioms!` registry test.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct AxiomDef {
     pub id: String,
     pub kind: String,
@@ -18,15 +18,22 @@ pub struct AxiomDef {
     pub depends: Vec<String>,
     pub file: String,
     pub line: u32,
+    /// Module path of the `axioms!` block, e.g. `ledger::axioms`.
+    #[serde(default)]
+    pub module: String,
+    /// Cargo package the axiom belongs to. Filled in by the command, not by the run.
+    #[serde(default)]
+    pub package: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct Registry {
+    module: String,
     axioms: Vec<AxiomDef>,
 }
 
 /// One check's result, for one axiom.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct CheckRecord {
     pub axiom: String,
     pub check: String,
@@ -45,6 +52,11 @@ impl CheckRecord {
     pub fn path(&self) -> String {
         format!("{}::{}", self.module, self.check)
     }
+}
+
+/// The crate a module path belongs to: its first segment.
+pub fn crate_of(module: &str) -> &str {
+    module.split("::").next().unwrap_or(module)
 }
 
 pub fn tier_rank(tier: &str) -> u8 {
@@ -103,7 +115,7 @@ pub struct AxiomReport {
     pub definition_hash: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Run {
     pub axioms: Vec<AxiomDef>,
     pub checks: Vec<CheckRecord>,
@@ -120,7 +132,10 @@ pub fn load(dir: &Path) -> std::io::Result<Run> {
         let text = std::fs::read_to_string(entry.path())?;
         if name.starts_with("registry__") {
             match serde_json::from_str::<Registry>(&text) {
-                Ok(r) => run.axioms.extend(r.axioms),
+                Ok(r) => run.axioms.extend(r.axioms.into_iter().map(|mut a| {
+                    a.module = r.module.clone();
+                    a
+                })),
                 Err(e) => run
                     .problems
                     .push(format!("unreadable registry {name}: {e}")),
@@ -152,6 +167,11 @@ pub fn definition_hash(def: &AxiomDef) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+/// Problems that make a run fail, not just worth a mention.
+pub fn is_fatal(problem: &str) -> bool {
+    problem.starts_with("duplicate axiom ID")
+}
+
 /// Works out the status of every axiom.
 pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
     let mut problems = run.problems.clone();
@@ -172,7 +192,7 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
     for c in &run.checks {
         if !defs.contains_key(&c.axiom) {
             problems.push(format!(
-                "check {} supports {}, which is declared outside this package",
+                "check {} supports {}, which is declared outside the packages checked",
                 c.path(),
                 c.axiom
             ));
@@ -242,15 +262,22 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
     (reports, problems)
 }
 
-/// Assumptions first, then by ID with numbers compared numerically (LEDGER-2 before LEDGER-10).
-fn sort_key(def: &AxiomDef) -> (bool, String, u64, String) {
+/// Package, then assumptions first, then by ID with numbers compared numerically
+/// (LEDGER-2 before LEDGER-10).
+pub fn sort_key(def: &AxiomDef) -> (String, bool, String, u64, String) {
     let (prefix, number) = match def.id.rsplit_once('-') {
         Some((p, n)) if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() => {
             (p.to_string(), n.parse().unwrap_or(u64::MAX))
         }
         _ => (def.id.clone(), 0),
     };
-    (def.kind != "assumption", prefix, number, def.id.clone())
+    (
+        def.package.clone(),
+        def.kind != "assumption",
+        prefix,
+        number,
+        def.id.clone(),
+    )
 }
 
 fn own_status(def: &AxiomDef, checks: &[CheckRecord]) -> (Status, Option<String>) {
@@ -274,125 +301,5 @@ fn own_status(def: &AxiomDef, checks: &[CheckRecord]) -> (Status, Option<String>
         (Status::Unchecked, None)
     } else {
         (Status::Unverified, None)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn def(id: &str, kind: &str, depends: &[&str]) -> AxiomDef {
-        AxiomDef {
-            id: id.into(),
-            kind: kind.into(),
-            state: "accepted".into(),
-            origin: "human".into(),
-            statement: format!("{id} statement"),
-            formal: None,
-            why: None,
-            depends: depends.iter().map(|s| s.to_string()).collect(),
-            file: "f.rs".into(),
-            line: 1,
-        }
-    }
-
-    fn check(axiom: &str, name: &str, tier: &str, status: &str) -> CheckRecord {
-        CheckRecord {
-            axiom: axiom.into(),
-            check: name.into(),
-            module: "m".into(),
-            tier: tier.into(),
-            status: status.into(),
-            message: None,
-            file: "f.rs".into(),
-            line: 1,
-            hash: "h".into(),
-        }
-    }
-
-    fn status_of(reports: &[AxiomReport], id: &str) -> Status {
-        reports.iter().find(|r| r.def.id == id).unwrap().status
-    }
-
-    #[test]
-    fn tier_is_strongest_passing_check() {
-        let run = Run {
-            axioms: vec![def("A-1", "invariant", &[])],
-            checks: vec![
-                check("A-1", "e", "example", "passed"),
-                check("A-1", "p", "property", "passed"),
-                check("A-1", "k", "proof", "not_run"),
-            ],
-            problems: vec![],
-        };
-        let (reports, _) = evaluate(&run);
-        assert_eq!(reports[0].status, Status::Holds);
-        assert_eq!(reports[0].tier.as_deref(), Some("property"));
-    }
-
-    #[test]
-    fn statuses_follow_the_rules() {
-        let run = Run {
-            axioms: vec![
-                def("S-1", "assumption", &[]),
-                def("A-1", "invariant", &["S-1"]),
-                def("A-2", "invariant", &[]),
-                def("A-3", "invariant", &[]),
-                def("A-4", "invariant", &["A-1"]),
-            ],
-            checks: vec![
-                check("A-1", "bad", "property", "failed"),
-                check("A-2", "proof", "proof", "not_run"),
-            ],
-            problems: vec![],
-        };
-        let (reports, _) = evaluate(&run);
-        assert_eq!(status_of(&reports, "S-1"), Status::Assumed);
-        assert_eq!(status_of(&reports, "A-1"), Status::Failing);
-        assert_eq!(status_of(&reports, "A-2"), Status::Unchecked);
-        assert_eq!(status_of(&reports, "A-3"), Status::Unverified);
-        let a4 = reports.iter().find(|r| r.def.id == "A-4").unwrap();
-        assert_eq!(a4.at_risk_from, vec!["A-1".to_string()]);
-    }
-
-    #[test]
-    fn assumptions_first_and_numeric_order() {
-        let run = Run {
-            axioms: vec![
-                def("A-10", "invariant", &[]),
-                def("A-2", "invariant", &[]),
-                def("S-1", "assumption", &[]),
-            ],
-            checks: vec![],
-            problems: vec![],
-        };
-        let (reports, _) = evaluate(&run);
-        let ids: Vec<_> = reports.iter().map(|r| r.def.id.as_str()).collect();
-        assert_eq!(ids, ["S-1", "A-2", "A-10"]);
-    }
-
-    #[test]
-    fn duplicate_ids_are_reported() {
-        let run = Run {
-            axioms: vec![def("A-1", "invariant", &[]), def("A-1", "invariant", &[])],
-            checks: vec![],
-            problems: vec![],
-        };
-        let (_, problems) = evaluate(&run);
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("duplicate axiom ID A-1"))
-        );
-    }
-
-    #[test]
-    fn definition_hash_ignores_rationale_but_not_statement() {
-        let a = def("A-1", "invariant", &[]);
-        let mut b = a.clone();
-        b.why = Some("changed".into());
-        assert_eq!(definition_hash(&a), definition_hash(&b));
-        b.statement = "weaker statement".into();
-        assert_ne!(definition_hash(&a), definition_hash(&b));
     }
 }

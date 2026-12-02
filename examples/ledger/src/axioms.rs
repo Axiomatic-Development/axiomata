@@ -23,7 +23,7 @@ axiomata::axioms! {
 
     /// The trial balance is always zero: summed over all accounts, balances cancel out.
     pub LEDGER_2: invariant {
-        state: accepted,
+        state: locked,
         depends: [LEDGER_1, STACK_1],
         formal: "∀ L : Σ_{a ∈ accounts(L)} balance(L, a) = 0",
         why: "The standard end-to-end sanity check of double-entry bookkeeping.",
@@ -31,7 +31,7 @@ axiomata::axioms! {
 
     /// Posting is append-only: posting a transaction never changes earlier transactions.
     pub LEDGER_3: invariant {
-        state: accepted,
+        state: locked,
         depends: [STACK_1],
         formal: "∀ L, t : prefix(post(L, t), |L|) = L",
         why: "The history is an audit trail; rewriting it would destroy that.",
@@ -39,7 +39,7 @@ axiomata::axioms! {
 
     /// Posting changes an account's balance by exactly the transaction's net effect on that account.
     pub LEDGER_4: invariant {
-        state: accepted,
+        state: locked,
         depends: [LEDGER_1],
         formal: "∀ L, t, a : balance(post(L, t), a) = balance(L, a) + net(t, a)",
     }

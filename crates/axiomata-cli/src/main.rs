@@ -1,40 +1,72 @@
 //! `axiomata`: run every axiom's checks, report their status, guard locked axioms.
 
-mod lock;
-mod model;
-
-use model::{AxiomReport, CheckRecord, Status};
+use axiomata_cli::model::{self, AxiomReport, CheckRecord, Status, crate_of};
+use axiomata_cli::workspace::{self, Scope};
+use axiomata_cli::{kani, lock};
 use serde_json::json;
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
 axiomata: state what must be true, and check it.
 
 Usage:
-  axiomata check [-v]   Run every check, report each axiom's status, verify the lockfile.
-  axiomata lock         Run every check, then approve the current locked axioms
-                        by writing axiomata.lock. Commit the file to make it count.
+  axiomata check [options]   Run every check, report each axiom's status, verify lockfiles.
+  axiomata lock [options]    Run every check, then approve the current locked axioms by
+                             writing each package's axiomata.lock. Commit them to make it count.
 
-Run inside a Cargo package that declares axioms with `axiomata::axioms!`.
-Writes .axiomata/manifest.json for other tools to read.";
+Options:
+  -v, --verbose          Also show formal statements and every check.
+  -p, --package <name>   Check only this workspace member (repeatable).
+      --workspace        Check every workspace member, wherever it's run.
+
+In a package's directory, the run covers that package. At a workspace root that isn't a
+package, it covers every member. Writes .axiomata/manifest.json for other tools to read.";
+
+struct Options {
+    verbose: bool,
+    packages: Vec<String>,
+    all: bool,
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
-    match args.first().map(String::as_str) {
-        Some("check") => run(Mode::Check, verbose),
-        Some("lock") => run(Mode::Lock, verbose),
+    let mode = match args.first().map(String::as_str) {
+        Some("check") => Mode::Check,
+        Some("lock") => Mode::Lock,
         Some("-h" | "--help" | "help") | None => {
             println!("{USAGE}");
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
         Some(other) => {
             eprintln!("unknown command `{other}`\n\n{USAGE}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
+        }
+    };
+    let mut options = Options {
+        verbose: false,
+        packages: Vec::new(),
+        all: false,
+    };
+    let mut rest = args.iter().skip(1);
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "-v" | "--verbose" => options.verbose = true,
+            "--workspace" => options.all = true,
+            "-p" | "--package" => match rest.next() {
+                Some(name) => options.packages.push(name.clone()),
+                None => {
+                    eprintln!("axiomata: {arg} needs a package name");
+                    return ExitCode::from(2);
+                }
+            },
+            other => {
+                eprintln!("axiomata: unknown option `{other}`\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
         }
     }
+    run(mode, &options)
 }
 
 #[derive(PartialEq)]
@@ -43,17 +75,16 @@ enum Mode {
     Lock,
 }
 
-fn run(mode: Mode, verbose: bool) -> ExitCode {
+fn run(mode: Mode, options: &Options) -> ExitCode {
     let paint = Paint(std::io::stdout().is_terminal());
-    let root = match package_root() {
-        Ok(r) => r,
+    let scope = match workspace::resolve(&options.packages, options.all) {
+        Ok(s) => s,
         Err(e) => {
             eprintln!("axiomata: {e}");
             return ExitCode::from(2);
         }
     };
-    let package = package_name(&root).unwrap_or_else(|| "workspace".into());
-    let out = root.join(".axiomata").join("run");
+    let out = scope.root.join(".axiomata").join("run");
     let _ = std::fs::remove_dir_all(&out);
     if let Err(e) = std::fs::create_dir_all(&out) {
         eprintln!("axiomata: cannot create {}: {e}", out.display());
@@ -61,12 +92,16 @@ fn run(mode: Mode, verbose: bool) -> ExitCode {
     }
 
     eprintln!("{}", paint.dim("Running checks (cargo test)…"));
-    let test = Command::new("cargo")
-        .args(["test", "--no-fail-fast"])
+    let mut cargo = Command::new("cargo");
+    cargo.args(["test", "--no-fail-fast"]);
+    for p in &scope.packages {
+        cargo.args(["-p", &p.name]);
+    }
+    let test = match cargo
         .env("AXIOMATA_OUT", &out)
-        .current_dir(&root)
-        .output();
-    let test = match test {
+        .current_dir(&scope.root)
+        .output()
+    {
         Ok(o) => o,
         Err(e) => {
             eprintln!("axiomata: could not run cargo: {e}");
@@ -76,7 +111,7 @@ fn run(mode: Mode, verbose: bool) -> ExitCode {
     let stderr = String::from_utf8_lossy(&test.stderr);
     if stderr.contains("could not compile") {
         eprintln!("{stderr}");
-        eprintln!("axiomata: the package does not compile, so no checks ran.");
+        eprintln!("axiomata: the code does not compile, so no checks ran.");
         return ExitCode::from(2);
     }
 
@@ -91,85 +126,107 @@ fn run(mode: Mode, verbose: bool) -> ExitCode {
         eprintln!("axiomata: no axioms found. Declare some with `axiomata::axioms! {{ ... }}`.");
         return ExitCode::from(2);
     }
+    for a in &mut run.axioms {
+        a.package = scope
+            .package_of_crate(crate_of(&a.module))
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "?".into());
+    }
 
-    let kani_note = run_proofs(&root, &mut run.checks, &paint);
+    let kani_note = run_proofs(&scope, &mut run.checks, &paint);
 
     let (reports, mut problems) = model::evaluate(&run);
     if !test.status.success() && !run.checks.iter().any(|c| c.status == "failed") {
         problems.push("cargo test reported failures in tests that support no axiom".into());
     }
 
-    let lock_path = root.join(lock::FILE);
-    if mode == Mode::Lock {
-        return match lock::build(&reports) {
-            Ok(l) => match std::fs::write(&lock_path, lock::to_toml(&l)) {
-                Ok(()) => {
-                    println!(
-                        "Approved {} locked axiom(s) in {}. Commit it to make the approval count.",
-                        l.axioms.len(),
-                        lock::FILE
-                    );
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("axiomata: cannot write {}: {e}", lock_path.display());
-                    ExitCode::from(2)
-                }
-            },
-            Err(e) => {
-                eprintln!("axiomata: not locking: {e}");
-                ExitCode::FAILURE
-            }
-        };
-    }
+    let lockable: Vec<_> = scope
+        .packages
+        .iter()
+        .filter(|p| {
+            reports.iter().any(|r| r.def.package == p.name) || p.dir.join(lock::FILE).exists()
+        })
+        .collect();
+    let of_package = |name: &str| -> Vec<AxiomReport> {
+        reports
+            .iter()
+            .filter(|r| r.def.package == name)
+            .cloned()
+            .collect()
+    };
 
-    let lockfile = match std::fs::read_to_string(&lock_path) {
-        Ok(text) => match toml::from_str::<lock::Lockfile>(&text) {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!("axiomata: {} is unreadable: {e}", lock::FILE);
+    if mode == Mode::Lock {
+        let mut built = Vec::new();
+        for p in &lockable {
+            let package_reports = of_package(&p.name);
+            let has_locked = package_reports.iter().any(|r| r.def.state == "locked");
+            if !has_locked && !p.dir.join(lock::FILE).exists() {
+                continue;
+            }
+            match lock::build(&package_reports) {
+                Ok(l) => built.push((p.dir.join(lock::FILE), l)),
+                Err(e) => {
+                    eprintln!("axiomata: not locking anything: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        let mut approved = 0;
+        for (path, l) in &built {
+            if let Err(e) = std::fs::write(path, lock::to_toml(l)) {
+                eprintln!("axiomata: cannot write {}: {e}", path.display());
                 return ExitCode::from(2);
             }
-        },
-        Err(_) => lock::Lockfile::default(),
-    };
-    let verdict = lock::verify(&lockfile, &reports);
+            approved += l.axioms.len();
+        }
+        println!(
+            "Approved {approved} locked axiom(s) in {} lockfile(s). Commit them to make the approval count.",
+            built.len()
+        );
+        return ExitCode::SUCCESS;
+    }
 
-    write_manifest(&root, &package, &reports, &verdict, &problems);
+    let mut verdict = lock::Verdict::default();
+    for p in &lockable {
+        let path = p.dir.join(lock::FILE);
+        let lockfile = match std::fs::read_to_string(&path) {
+            Ok(text) => match toml::from_str::<lock::Lockfile>(&text) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("axiomata: {} is unreadable: {e}", path.display());
+                    return ExitCode::from(2);
+                }
+            },
+            Err(_) => lock::Lockfile::default(),
+        };
+        let v = lock::verify(&lockfile, &of_package(&p.name));
+        verdict.violations.extend(v.violations);
+        verdict.notes.extend(v.notes);
+    }
+
+    write_manifest(&scope, &reports, &verdict, &problems);
     print_report(
-        &package, &reports, &verdict, &problems, kani_note, verbose, &paint,
+        &scope,
+        &reports,
+        &verdict,
+        &problems,
+        kani_note,
+        options.verbose,
+        &paint,
     );
 
     let failing = reports.iter().any(|r| r.status == Status::Failing);
-    if failing || !verdict.violations.is_empty() {
+    let fatal = problems.iter().any(|p| model::is_fatal(p));
+    if failing || fatal || !verdict.violations.is_empty() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     }
 }
 
-/// The directory of the nearest Cargo.toml (the package, or the workspace root if run there).
-fn package_root() -> Result<PathBuf, String> {
-    let out = Command::new("cargo")
-        .args(["locate-project", "--message-format", "plain"])
-        .output()
-        .map_err(|e| format!("could not run cargo: {e}"))?;
-    if !out.status.success() {
-        return Err("not inside a Cargo project".into());
-    }
-    let manifest = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    Ok(manifest.parent().unwrap().to_path_buf())
-}
-
-fn package_name(root: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
-    let value: toml::Value = toml::from_str(&text).ok()?;
-    Some(value.get("package")?.get("name")?.as_str()?.to_string())
-}
-
-/// Runs Kani proofs if Kani is installed, and fills in their results.
+/// Runs Kani once for each package with proofs, if Kani is installed, and fills in results.
 /// Returns a note for the report when proofs could not run.
-fn run_proofs(root: &Path, checks: &mut [CheckRecord], paint: &Paint) -> Option<String> {
+fn run_proofs(scope: &Scope, checks: &mut [CheckRecord], paint: &Paint) -> Option<String> {
     let proofs = checks.iter().filter(|c| c.tier == "proof").count();
     if proofs == 0 {
         return None;
@@ -185,48 +242,44 @@ fn run_proofs(root: &Path, checks: &mut [CheckRecord], paint: &Paint) -> Option<
              Install: cargo install --locked kani-verifier && cargo kani setup"
         ));
     }
-    eprintln!("{}", paint.dim("Running proofs (cargo kani)…"));
-    let Ok(out) = Command::new("cargo").arg("kani").current_dir(root).output() else {
-        return Some("cargo kani failed to start".into());
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut results: Vec<(String, bool)> = Vec::new();
-    let mut current: Option<String> = None;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("Checking harness ") {
-            current = Some(rest.trim_end_matches("...").trim().to_string());
-        } else if line.contains("VERIFICATION:- SUCCESSFUL") {
-            if let Some(h) = current.take() {
-                results.push((h, true));
-            }
-        } else if line.contains("VERIFICATION:- FAILED")
-            && let Some(h) = current.take()
+    let mut notes = Vec::new();
+    for package in &scope.packages {
+        let in_package = |c: &CheckRecord| package.crates.iter().any(|k| k == crate_of(&c.module));
+        if !checks.iter().any(|c| c.tier == "proof" && in_package(c)) {
+            continue;
+        }
+        eprintln!(
+            "{}",
+            paint.dim(&format!("Running proofs in {} (cargo kani)…", package.name))
+        );
+        match Command::new("cargo")
+            .args(["kani", "-p", &package.name])
+            .current_dir(&scope.root)
+            .output()
         {
-            results.push((h, false));
-        }
-    }
-    for c in checks.iter_mut().filter(|c| c.tier == "proof") {
-        // NOTE: Kani names harnesses without the crate, e.g. `proofs::two_entry_transactions_balance`.
-        let without_crate = c.module.split_once("::").map(|(_, m)| m).unwrap_or("");
-        let harness = if without_crate.is_empty() {
-            c.check.clone()
-        } else {
-            format!("{without_crate}::{}", c.check)
-        };
-        if let Some((_, ok)) = results.iter().find(|(h, _)| *h == harness) {
-            c.status = if *ok { "passed" } else { "failed" }.into();
-            if !ok {
-                c.message =
-                    Some("Kani found a counterexample; run `cargo kani` for the trace".into());
+            Ok(out) => {
+                let results = kani::parse(&String::from_utf8_lossy(&out.stdout));
+                let mut mine: Vec<CheckRecord> =
+                    checks.iter().filter(|c| in_package(c)).cloned().collect();
+                kani::apply(&results, &mut mine);
+                for c in checks.iter_mut().filter(|c| in_package(c)) {
+                    if let Some(updated) = mine.iter().find(|m| m.path() == c.path()) {
+                        c.status = updated.status.clone();
+                        c.message = updated.message.clone();
+                    }
+                }
             }
+            Err(e) => notes.push(format!(
+                "cargo kani failed to start for {}: {e}",
+                package.name
+            )),
         }
     }
-    None
+    (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
 fn write_manifest(
-    root: &Path,
-    package: &str,
+    scope: &Scope,
     reports: &[AxiomReport],
     verdict: &lock::Verdict,
     problems: &[String],
@@ -234,7 +287,8 @@ fn write_manifest(
     let count = |s: Status| reports.iter().filter(|r| r.status == s).count();
     let manifest = json!({
         "version": 1,
-        "package": package,
+        "scope": scope.label(),
+        "packages": scope.packages.iter().map(|p| &p.name).collect::<Vec<_>>(),
         "summary": {
             "axioms": reports.len(),
             "holds": count(Status::Holds),
@@ -252,14 +306,14 @@ fn write_manifest(
         },
         "problems": problems,
     });
-    let path = root.join(".axiomata").join("manifest.json");
+    let path = scope.root.join(".axiomata").join("manifest.json");
     if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()) {
         eprintln!("axiomata: cannot write {}: {e}", path.display());
     }
 }
 
 fn print_report(
-    package: &str,
+    scope: &Scope,
     reports: &[AxiomReport],
     verdict: &lock::Verdict,
     problems: &[String],
@@ -268,9 +322,18 @@ fn print_report(
     paint: &Paint,
 ) {
     let id_w = reports.iter().map(|r| r.def.id.len()).max().unwrap_or(0);
-    println!("\n{}\n", paint.bold(&format!("axiomata · {package}")));
+    println!("\n{}", paint.bold(&format!("axiomata · {}", scope.label())));
 
+    let mut current_package = None;
     for r in reports {
+        if current_package != Some(&r.def.package) {
+            current_package = Some(&r.def.package);
+            if scope.workspace {
+                println!("\n {}", paint.bold(&r.def.package));
+            } else {
+                println!();
+            }
+        }
         let status = match r.status {
             Status::Holds => paint.green(r.status.label()),
             Status::Failing => paint.red(r.status.label()),
@@ -365,7 +428,11 @@ fn print_report(
         println!("  {}", paint.dim(&format!("note: {n}")));
     }
     for p in problems {
-        println!("{} {p}", paint.yellow("problem:"));
+        if model::is_fatal(p) {
+            println!("{} {p}", paint.red("error:"));
+        } else {
+            println!("{} {p}", paint.yellow("problem:"));
+        }
     }
     if let Some(n) = kani_note {
         println!("{}", paint.dim(&n));

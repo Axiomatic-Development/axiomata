@@ -24,6 +24,14 @@ axiomata::axioms! {
         state: locked,
         why: "One format means diffs show only real changes, for people and agents alike.",
     }
+
+    /// A check's hash ignores whitespace, comments, doc comments and trailing commas, and
+    /// changes whenever anything else in the check changes.
+    pub HASH_1: invariant {
+        state: locked,
+        formal: "hash(c₁) = hash(c₂) ⇔ canonical(c₁) = canonical(c₂)",
+        why: "The lock must catch weakened checks without tripping on reformatting. Found by self-hosting, when rustfmt's trailing commas tripped the ledger's lock.",
+    }
 }
 
 /// The workspace root: the nearest ancestor whose Cargo.toml declares `[workspace]`.

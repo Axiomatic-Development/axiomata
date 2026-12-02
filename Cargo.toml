@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/axiomata", "crates/axiomata-macros", "crates/axiomata-cli", "crates/axiomata-self", "examples/ledger"]
+members = [
+    "crates/axiomata",
+    "crates/axiomata-macros",
+    "crates/axiomata-hash",
+    "crates/axiomata-cli",
+    "crates/axiomata-self",
+    "examples/ledger",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +24,8 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 axiomata = { path = "crates/axiomata" }
 axiomata-macros = { path = "crates/axiomata-macros" }
+axiomata-hash = { path = "crates/axiomata-hash" }
+axiomata-cli = { path = "crates/axiomata-cli" }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }

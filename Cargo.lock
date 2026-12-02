@@ -21,6 +21,7 @@ dependencies = [
 name = "axiomata-cli"
 version = "0.1.0"
 dependencies = [
+ "axiomata",
  "serde",
  "serde_json",
  "sha2",
@@ -28,7 +29,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "axiomata-macros"
+name = "axiomata-hash"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
@@ -38,10 +39,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "axiomata-macros"
+version = "0.1.0"
+dependencies = [
+ "axiomata-hash",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "axiomata-self"
 version = "0.1.0"
 dependencies = [
  "axiomata",
+ "axiomata-hash",
 ]
 
 [[package]]
