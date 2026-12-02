@@ -1,0 +1,63 @@
+name: Back-merge
+
+# Merges master back into develop after a release, so develop has the version bump,
+# the changelog and the release tag in its history. develop only takes squash merges
+# from pull requests, so this pushes directly with the release environment's deploy
+# key, the one actor its ruleset lets through. Called by the Release workflow; run it
+# by hand from master after resolving a conflict on a back-merge/<tag> branch.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: back-merge
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  back-merge:
+    name: Merge master back into develop
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+          fetch-depth: 0
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+      - name: Merge and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/master)
+          resolved="back-merge/$tag"
+
+          if git merge-base --is-ancestor origin/master HEAD; then
+            echo "develop already contains master ($tag)."
+            exit 0
+          fi
+
+          if git rev-parse -q --verify "refs/remotes/origin/$resolved" >/dev/null; then
+            if ! git merge-base --is-ancestor origin/master "origin/$resolved" \
+              || ! git merge-base --is-ancestor HEAD "origin/$resolved"; then
+              echo "::error::$resolved must contain both master and develop; merge them into it again."
+              exit 1
+            fi
+            git merge --ff-only "origin/$resolved"
+          elif ! git merge --no-edit -m "Merge $tag back into develop" origin/master; then
+            git merge --abort
+            echo "::error::Merging master into develop conflicts. Resolve it on $resolved, then run Back-merge again from master."
+            echo "  git switch -c $resolved origin/develop"
+            echo "  git merge origin/master    # resolve the conflicts and commit"
+            echo "  git push origin $resolved"
+            exit 1
+          fi
+
+          git push origin HEAD:develop
+          if git rev-parse -q --verify "refs/remotes/origin/$resolved" >/dev/null; then
+            git push origin --delete "$resolved"
+          fi
+          echo "develop now contains $tag."
