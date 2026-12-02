@@ -16,7 +16,7 @@ gh api -X PATCH "repos/$repo" --silent \
   -f merge_commit_title=PR_TITLE -f merge_commit_message=PR_BODY \
   -F has_wiki=false -F has_projects=false -F has_discussions=true \
   -f description="Axiom-driven development: state what must be true as axioms in Rust, and check them with examples, properties and Kani proofs." \
-  -f default_branch=develop
+  -f default_branch=master
 gh repo edit "$repo" --add-topic rust,formal-verification,kani,property-based-testing,ai-agents,invariants,claude-code >/dev/null
 
 echo "Labels"

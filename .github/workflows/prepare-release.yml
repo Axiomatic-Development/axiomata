@@ -1,5 +1,8 @@
 name: Prepare release
 
+# Run it from develop for a normal release, or from master for a hotfix: the branch
+# picked under "Use workflow from" is the one released.
+
 on:
   workflow_dispatch:
     inputs:
@@ -7,11 +10,6 @@ on:
         description: "Version to release, e.g. 0.2.0. Leave blank to infer it from the Changelog trailers."
         required: false
         default: ""
-      from:
-        description: "Branch to release from: develop for a normal release, master for a hotfix."
-        type: choice
-        options: [develop, master]
-        default: develop
 
 concurrency:
   group: prepare-release
@@ -30,9 +28,15 @@ jobs:
     name: Open the release pull request
     runs-on: ubuntu-latest
     steps:
+      - name: Releases come from develop or master
+        if: github.ref_name != 'develop' && github.ref_name != 'master'
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          echo "::error::Run Prepare release from develop (a normal release) or master (a hotfix), not $REF."
+          exit 1
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.from }}
           fetch-depth: 0
       - name: Install the pinned toolchain
         run: rustup show

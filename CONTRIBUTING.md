@@ -25,9 +25,9 @@ feature/*  fix/*  chore/*  docs/*  ci/* ...
         └──── merged back by the Back-merge workflow
 ```
 
-- **develop** is the default branch. Every change lands there through a pull request from a short-lived branch named `feature/…`, `fix/…`, `chore/…`, `docs/…`, `ci/…`, `refactor/…`, `test/…` or `perf/…`.
+- **develop** is where work happens: every change lands there through a pull request from a short-lived branch named `feature/…`, `fix/…`, `chore/…`, `docs/…`, `ci/…`, `refactor/…`, `test/…` or `perf/…`.
 - Pull requests into develop are **squash-merged**; it's the only merge method develop allows. The pull request's title becomes the commit subject and its description the commit body, trailers included. The title should say what changes, in the imperative ("Lock what a check's helpers use").
-- **master** only moves when a release (or a hotfix) is merged, always with a merge commit. Every commit on master is a released version.
+- **master** is the default branch, so the repository page and `git clone` show the latest release. It only moves when a release (or a hotfix) is merged, always with a merge commit. Open pull requests against develop, not master.
 - Both branches require CI to pass and changes to come through pull requests. The one exception is the Back-merge workflow, which pushes master's release commits into develop with a deploy key that only release jobs on master can use.
 
 ## Changelog trailers
@@ -54,7 +54,7 @@ The "Branch and trailers" check fails a pull request without a valid `Changelog:
 
 Maintainers cut releases from GitHub's Actions tab:
 
-1. Run **Prepare release** from `develop`. Leave the version blank to infer it from the trailers since the last tag:
+1. Run **Prepare release** with "Use workflow from" set to `develop`. Leave the version blank to infer it from the trailers since the last tag:
 
    | Since the last release | Before 1.0 | From 1.0 |
    |---|---|---|
@@ -68,4 +68,4 @@ Maintainers cut releases from GitHub's Actions tab:
 
 ### Hotfixes
 
-Branch `hotfix/…` from master and open a pull request into master, with trailers as above. Then run **Prepare release** from `master`, and continue from step 2.
+Branch `hotfix/…` from master and open a pull request into master, with trailers as above. Then run **Prepare release** with "Use workflow from" set to `master`, and continue from step 2.
