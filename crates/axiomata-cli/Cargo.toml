@@ -3,7 +3,9 @@ name = "axiomata-cli"
 description = "The axiomata command: run every axiom's checks, report status, guard locked axioms."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "axiomata"

@@ -3,6 +3,7 @@ name = "ledger"
 description = "Worked example: a double-entry ledger defined by axioms."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [dependencies]

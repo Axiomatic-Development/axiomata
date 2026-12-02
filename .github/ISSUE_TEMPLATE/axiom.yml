@@ -1,0 +1,34 @@
+name: Axiom proposal
+description: Propose a new axiom, or a change to an existing one
+labels: [axiom]
+body:
+  - type: textarea
+    id: statement
+    attributes:
+      label: Statement
+      description: What must be true, in one or two sentences.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options: [invariant, assumption]
+    validations:
+      required: true
+  - type: input
+    id: formal
+    attributes:
+      label: Formal statement (optional)
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What goes wrong if this isn't true.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: How it could be checked
+      description: Example, property, proof, or a scan of the code.

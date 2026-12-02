@@ -10,7 +10,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "axiomata"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "axiomata-macros",
  "proptest",
@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "axiomata-cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "axiomata",
  "serde",
@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "axiomata-hash"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "axiomata-macros"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "axiomata-hash",
  "proc-macro2",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "axiomata-self"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "axiomata",
  "axiomata-hash",
@@ -261,7 +261,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "ledger"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "axiomata",
 ]

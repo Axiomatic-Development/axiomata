@@ -3,7 +3,9 @@ name = "axiomata"
 description = "Axiom-driven development: state what must be true, and check it."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 axiomata-macros.workspace = true

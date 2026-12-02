@@ -1,0 +1,28 @@
+name: Bug
+description: Something in Axiomata behaves wrongly
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: Commands, and the axioms or checks involved.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: axiom
+    attributes:
+      label: Axiom that should have caught it
+      description: An existing ID, or "none yet" if this calls for a new axiom.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `axiomata --version`, or the commit.

@@ -3,7 +3,9 @@ name = "axiomata-self"
 description = "Axioms about the Axiomata repository itself, checked with Axiomata."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]

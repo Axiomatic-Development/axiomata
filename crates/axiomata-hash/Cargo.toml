@@ -3,7 +3,9 @@ name = "axiomata-hash"
 description = "Hashes axiomata checks by meaning, for the lockfile."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 proc-macro2.workspace = true

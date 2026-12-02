@@ -10,9 +10,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
+rust-version = "1.96"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Axiomatic-Development/axiomata"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -22,10 +24,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
-axiomata = { path = "crates/axiomata" }
-axiomata-macros = { path = "crates/axiomata-macros" }
-axiomata-hash = { path = "crates/axiomata-hash" }
-axiomata-cli = { path = "crates/axiomata-cli" }
+axiomata = { path = "crates/axiomata", version = "0.0.1" }
+axiomata-macros = { path = "crates/axiomata-macros", version = "0.0.1" }
+axiomata-hash = { path = "crates/axiomata-hash", version = "0.0.1" }
+axiomata-cli = { path = "crates/axiomata-cli", version = "0.0.1" }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }
