@@ -71,8 +71,11 @@ Evidence that checks really constrain the code, and that the code is all account
 - **Coverage linking**: which code each axiom's checks exercise. Code no axiom touches is
   reported as *unaxiomatised*.
 - **History**: how long each axiom has held, and when it last failed.
-- **Lock what a check depends on**: done for the check's own file (CORE-11, HASH-2). Still to
-  do: helpers in other files and crates.
+- **Lock what a check depends on**: done for the check's own file (CORE-11, HASH-2) and for
+  test code it reaches in other files of its crate (CORE-12, HASH-3). Code that isn't test
+  code is what checks judge, so the lock stops there and never enters other crates. Still to
+  do: a way to mark test-support code that isn't `cfg(test)` (a shared test-utilities crate,
+  or a scanner like STYLE-1's) as part of the checks.
 - **Blocked status**: a check can't run because of a tool bug (as with Kani #5024), as
   distinct from failing or not run.
 - `axiomata diff <base>..<head>`: which axioms a change affects, and how their status changed.

@@ -12,6 +12,8 @@ pub mod workspace;
 mod checks;
 #[cfg(test)]
 mod guard_checks;
+#[cfg(test)]
+mod lock_checks;
 
 axiomata::axioms! {
     /// Kani prints `Checking harness <path>...` before each harness, then
@@ -109,6 +111,17 @@ axiomata::axioms! {
         origin: agent,
         depends: [CORE_6],
         why: "Found while preparing 0.0.1: GUARD-5's list of install commands could shrink without tripping its lock, because only the check function was hashed.",
+    }
+
+    /// Changing test code in another file of its crate that a locked check reaches (as HASH-3
+    /// defines it) is a lock violation, reported apart from changes in the check's own file.
+    /// Checks locked before this coverage still verify, with a note that their lock doesn't
+    /// cover other files yet.
+    pub CORE_12: invariant {
+        state: proposed,
+        origin: agent,
+        depends: [CORE_11],
+        why: "Helpers and generators shared between check files could be weakened without tripping the lock, because CORE-11 only reads a check's own file.",
     }
 
     /// An agent's shell command that runs `axiomata lock` is denied, however it's invoked: by

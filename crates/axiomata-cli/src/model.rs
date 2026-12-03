@@ -45,7 +45,9 @@ pub struct CheckRecord {
     pub file: String,
     pub line: u32,
     pub hash: String,
-    /// Hash of what the check uses in its own file (CORE-11). Filled in by the command.
+    /// What the check uses, as `own-file:other-files`: the hash of what it reaches in its own
+    /// file (CORE-11, HASH-2), then of the test code it reaches in other files of its crate
+    /// (CORE-12, HASH-3). Filled in by the command.
     #[serde(default)]
     pub deps: String,
 }
@@ -57,22 +59,34 @@ impl CheckRecord {
     }
 }
 
-/// Fills in each check's dependency hash from its source file, relative to `root`.
-/// Returns problems for checks whose source couldn't be read.
-pub fn fill_dependency_hashes(checks: &mut [CheckRecord], root: &Path) -> Vec<String> {
+/// Fills in each check's dependency hashes from source, relative to `root`. `roots_of`
+/// gives the root files of a crate by name. Returns problems for checks whose source
+/// couldn't be read.
+pub fn fill_dependency_hashes(
+    checks: &mut [CheckRecord],
+    root: &Path,
+    roots_of: impl Fn(&str) -> Vec<axiomata_hash::CrateRoot>,
+) -> Vec<String> {
+    let read = |path: &Path| std::fs::read_to_string(path).ok();
+    let mut reach = axiomata_hash::Reach::new(&read);
     let mut sources: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut problems = Vec::new();
     for c in checks.iter_mut() {
+        let file = root.join(&c.file);
         let src = sources
             .entry(c.file.clone())
-            .or_insert_with(|| std::fs::read_to_string(root.join(&c.file)).ok());
-        match src
-            .as_deref()
-            .map(|s| axiomata_hash::dependency_hash(s, &c.check))
-        {
-            Some(Ok(h)) => c.deps = h,
-            Some(Err(e)) => problems.push(format!("check {}: {e}", c.path())),
-            None => problems.push(format!("check {}: cannot read {}", c.path(), c.file)),
+            .or_insert_with(|| std::fs::read_to_string(&file).ok());
+        let own = match src.as_deref() {
+            Some(s) => axiomata_hash::dependency_hash(s, &c.check),
+            None => Err(format!("cannot read {}", c.file)),
+        };
+        let other = own
+            .as_ref()
+            .map_err(String::clone)
+            .and_then(|_| reach.other_files_hash(&roots_of(crate_of(&c.module)), &file, &c.check));
+        match (own, other) {
+            (Ok(own), Ok(other)) => c.deps = format!("{own}:{other}"),
+            (Err(e), _) | (_, Err(e)) => problems.push(format!("check {}: {e}", c.path())),
         }
     }
     problems

@@ -57,3 +57,4 @@ Computed on every run:
 | `message` | string or null | Failure message, e.g. proptest's minimal failing input. |
 | `file`, `line` | string, number | Where it's defined. |
 | `hash` | string | Hash of its meaning (see HASH-1), compared for locked axioms. |
+| `deps` | string | Hashes of what it uses, as `own-file:other-files`: what it reaches in its own file (HASH-2), then the test code it reaches in other files of its crate (HASH-3). Compared for locked axioms. |
