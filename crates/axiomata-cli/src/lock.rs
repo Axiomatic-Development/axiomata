@@ -1,8 +1,9 @@
 //! The lockfile: approval for locked axioms.
 //!
-//! `axiomata lock` records a hash of every locked axiom's definition and of each
-//! of its checks, as `check:dependencies` (CORE-11). `axiomata check` fails if any of them changed, disappeared, or
-//! was unlocked since. Approving a change means re-running `axiomata lock` and
+//! `axiomata lock` records a hash of every locked axiom's definition and of each of its
+//! checks, as `check:own-file:other-files`: the check itself, what it uses in its own file
+//! (CORE-11), and the test code it reaches in other files (CORE-12). `axiomata check` fails
+//! if any of them changed, disappeared, or was unlocked since. Approving a change means re-running `axiomata lock` and
 //! committing `axiomata.lock`, which is a step for a person, not an agent.
 
 use crate::model::{AxiomReport, Status};
@@ -20,8 +21,8 @@ pub struct Lockfile {
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct LockedAxiom {
     pub definition: String,
-    /// Check path -> `check-hash:dependency-hash`. Entries written before 0.0.2 hold the
-    /// check hash alone.
+    /// Check path -> `check-hash:own-file-hash:other-files-hash`. Entries written by 0.0.1
+    /// hold the check hash alone, and entries written by 0.1 have no other-files hash.
     #[serde(default)]
     pub checks: BTreeMap<String, String>,
 }
@@ -67,6 +68,7 @@ pub struct Verdict {
 pub fn verify(lock: &Lockfile, reports: &[AxiomReport]) -> Verdict {
     let mut v = Verdict::default();
     let mut older_entries = 0;
+    let mut without_other_files = 0;
     let by_id: BTreeMap<&str, &AxiomReport> =
         reports.iter().map(|r| (r.def.id.as_str(), r)).collect();
 
@@ -96,18 +98,30 @@ pub fn verify(lock: &Lockfile, reports: &[AxiomReport]) -> Verdict {
                 v.violations.push(format!("{id}: check {path} was removed"));
                 continue;
             };
-            match locked_value.split_once(':') {
-                Some((locked_hash, _)) if locked_hash != *hash => {
-                    v.violations.push(format!("{id}: check {path} changed"))
-                }
-                Some((_, locked_deps)) if locked_deps != *deps => v.violations.push(format!(
+            let (own, other) = match deps.split_once(':') {
+                Some((own, other)) => (own, Some(other)),
+                None => (*deps, None),
+            };
+            let mut locked_parts = locked_value.splitn(3, ':');
+            let locked_hash = locked_parts.next().unwrap_or_default();
+            let locked_own = locked_parts.next();
+            let locked_other = locked_parts.next();
+            if locked_hash != *hash {
+                v.violations.push(format!("{id}: check {path} changed"));
+                continue;
+            }
+            match (locked_own, locked_other) {
+                (None, _) => older_entries += 1,
+                (Some(locked_own), _) if locked_own != own => v.violations.push(format!(
                     "{id}: something check {path} uses in its file changed (a helper, generator or constant)"
                 )),
-                Some(_) => {}
-                None if locked_value != hash => {
-                    v.violations.push(format!("{id}: check {path} changed"))
+                (Some(_), Some(locked_other)) if Some(locked_other) != other => {
+                    v.violations.push(format!(
+                        "{id}: test code check {path} reaches in another file changed (a helper, generator or constant)"
+                    ))
                 }
-                None => older_entries += 1,
+                (Some(_), None) if other.is_some() => without_other_files += 1,
+                (Some(_), _) => {}
             }
         }
         for path in current.keys().filter(|p| !locked.checks.contains_key(*p)) {
@@ -119,6 +133,12 @@ pub fn verify(lock: &Lockfile, reports: &[AxiomReport]) -> Verdict {
     if older_entries > 0 {
         v.notes.push(format!(
             "{older_entries} locked check(s) were approved before 0.0.2, so their lock doesn't cover the helpers they use yet; run `axiomata lock` to cover them"
+        ));
+    }
+
+    if without_other_files > 0 {
+        v.notes.push(format!(
+            "{without_other_files} locked check(s) were approved before locks covered test code in other files; run `axiomata lock` to cover it"
         ));
     }
 
