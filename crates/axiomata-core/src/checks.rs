@@ -2,7 +2,7 @@ use crate::lock::{self, Lockfile};
 use crate::model::{
     AxiomDef, AxiomReport, CheckRecord, Run, Status, Tier, definition_hash, evaluate, is_fatal,
 };
-use crate::{CORE_1, CORE_2, CORE_3, CORE_4, CORE_5, CORE_6, CORE_7, CORE_10, CORE_11};
+use crate::{CORE_1, CORE_2, CORE_3, CORE_4, CORE_5, CORE_6, CORE_7, CORE_10, CORE_11, CORE_13};
 use axiomata::proptest::prelude::*;
 use axiomata::proptest::sample::Index;
 use std::collections::BTreeSet;
@@ -458,4 +458,22 @@ fn locks_from_before_0_0_2_still_verify() {
             .violations
             .is_empty()
     );
+}
+
+#[axiomata::example(CORE_13)]
+fn only_proposed_agent_axioms_need_review() {
+    for origin in ["human", "agent"] {
+        for state in ["proposed", "accepted", "locked", "retired"] {
+            let a = AxiomDef {
+                origin: origin.into(),
+                state: state.into(),
+                ..def("A-1", "invariant", &[])
+            };
+            assert_eq!(
+                a.needs_review(),
+                origin == "agent" && state == "proposed",
+                "{origin} / {state}"
+            );
+        }
+    }
 }

@@ -118,6 +118,15 @@ axiomata::axioms! {
         why: "Helpers and generators shared between check files could be weakened without tripping the lock, because CORE-11 only reads a check's own file.",
     }
 
+    /// An axiom needs review exactly when an agent proposed it and it is still `proposed`.
+    /// Once a person accepts, locks or retires it, it no longer does, though its origin stays
+    /// `agent`.
+    pub CORE_13: invariant {
+        state: proposed,
+        origin: agent,
+        why: "`axiomata check` and `explain` flagged every agent-written axiom as needing review, including ones a person had already accepted or locked, so the flag no longer told anyone what was waiting on them.",
+    }
+
     /// An agent's shell command that runs `axiomata lock` is denied, however it's invoked: by
     /// path, through `cargo run`, behind environment assignments or wrappers such as `sudo`,
     /// chained with other commands, or inside `sh -c`, `eval`, `$(...)` or backticks.

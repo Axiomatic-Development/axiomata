@@ -32,6 +32,14 @@ pub struct AxiomDef {
     pub package: String,
 }
 
+impl AxiomDef {
+    /// Whether the axiom waits on a person's review: an agent proposed it and nobody has
+    /// accepted, locked or retired it yet (CORE-13).
+    pub fn needs_review(&self) -> bool {
+        self.origin == "agent" && self.state == "proposed"
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Registry {
     module: String,

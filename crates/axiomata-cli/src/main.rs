@@ -306,7 +306,7 @@ fn print_report(
         if trusted > 0 {
             extra.push(format!("trusts {trusted} item(s)"));
         }
-        if r.def.origin == "agent" {
+        if r.def.needs_review() {
             extra.push("proposed by agent, needs review".into());
         }
         if !r.at_risk_from.is_empty() {
@@ -633,7 +633,14 @@ fn print_explanation(a: &serde_json::Value, manifest: &Path) {
         println!("At risk:     depends on failing {}", list("at_risk_from"));
     }
     if a["origin"] == "agent" {
-        println!("Origin:      proposed by an agent; needs a person's review");
+        if a["state"] == "proposed" {
+            println!("Origin:      proposed by an agent; needs a person's review");
+        } else {
+            println!(
+                "Origin:      proposed by an agent; reviewed ({})",
+                text("state")
+            );
+        }
     }
     if a["proven_by"].as_array().is_some_and(|v| !v.is_empty()) {
         println!("Proven by:   {}", list("proven_by"));
