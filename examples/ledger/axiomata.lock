@@ -5,29 +5,29 @@
 definition = "cda8fff60725c31f"
 
 [axioms.LEDGER-1.checks]
-"ledger::ledger::Transaction::new" = "ea0cfeaaab955830:"
-"ledger::ledger::lemma_transaction_balances" = "9cc9f98792817b3d:"
+"ledger::ledger::Transaction::new" = "ee5c7f4adfa27b04:"
+"ledger::ledger::lemma_transaction_balances" = "960a7c1dac3abe75:"
 
 [axioms.LEDGER-2]
 definition = "89da5cf029403868"
 
 [axioms.LEDGER-2.checks]
-"ledger::ledger::Ledger::trial_balance" = "19576ad6f7036eb7:"
-"ledger::ledger::lemma_trial_balance_zero" = "4da7f03064858594:"
+"ledger::ledger::Ledger::trial_balance" = "94409c3f3b7a15fa:"
+"ledger::ledger::lemma_trial_balance_zero" = "29e2bbc8e4c9188f:"
 
 [axioms.LEDGER-3]
 definition = "9271605c024aa7bc"
 
 [axioms.LEDGER-3.checks]
-"ledger::ledger::Ledger::post" = "4a81991429cba525:"
+"ledger::ledger::Ledger::post" = "39efbe3db8877ca0:"
 
 [axioms.LEDGER-4]
 definition = "2f6e479ea9614efe"
 
 [axioms.LEDGER-4.checks]
-"ledger::ledger::Ledger::balance" = "55f0204a821a40e5:"
-"ledger::ledger::Ledger::post" = "4a81991429cba525:"
-"ledger::ledger::Transaction::net" = "f08d72604b9e3840:"
+"ledger::ledger::Ledger::balance" = "9bd6d78955cfd537:"
+"ledger::ledger::Ledger::post" = "39efbe3db8877ca0:"
+"ledger::ledger::Transaction::net" = "2828896b489b7daa:"
 
 [axioms.STACK-1]
 definition = "3e84b324ac3a8491"

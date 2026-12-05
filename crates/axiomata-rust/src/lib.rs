@@ -69,7 +69,7 @@ axiomata::axioms! {
     /// kept. The axiom is found by its ID in the file the last check recorded for it, and
     /// unless exactly one axiom there has that ID, nothing is changed.
     pub EDIT_1: invariant {
-        state: proposed,
+        state: accepted,
         origin: agent,
         why: "`axiomata accept`, `lock` and `retire` rewrite source a person wrote. They must not touch anything but the state, must not edit the wrong axiom, and should keep working after edits that move an axiom within its file.",
     }

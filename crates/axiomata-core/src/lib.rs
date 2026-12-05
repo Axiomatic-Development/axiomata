@@ -125,7 +125,7 @@ axiomata::axioms! {
     /// Once a person accepts, locks or retires it, it no longer does, though its origin stays
     /// `agent`.
     pub CORE_13: invariant {
-        state: proposed,
+        state: accepted,
         origin: agent,
         why: "`axiomata check` and `explain` flagged every agent-written axiom as needing review, including ones a person had already accepted or locked, so the flag no longer told anyone what was waiting on them.",
     }
@@ -135,7 +135,7 @@ axiomata::axioms! {
     /// axiom already in the target state stays there. Nothing leaves `retired`, and accepting
     /// never unlocks a locked axiom.
     pub CORE_14: invariant {
-        state: proposed,
+        state: accepted,
         origin: agent,
         why: "States were changed by editing source by hand. Commands make the common moves one step, and leave the moves that loosen a commitment (unlocking, un-retiring) to a deliberate edit.",
     }
@@ -144,7 +144,7 @@ axiomata::axioms! {
     /// written for their current state, and every other entry is kept as it was. It refuses,
     /// writing nothing, if a named axiom is missing, not locked or failing.
     pub CORE_15: invariant {
-        state: proposed,
+        state: accepted,
         origin: agent,
         depends: [CORE_5, CORE_6],
         why: "Locking one axiom must not quietly approve pending changes to others; each approval should cover what the person named.",
