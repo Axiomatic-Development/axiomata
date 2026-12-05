@@ -33,6 +33,7 @@ axiomata::axioms! {
     /// give none. With no passing check it has no tier.
     pub CORE_1: invariant {
         state: locked,
+        proven_by: [crate::model::judge, crate::model::tier_of_kind],
         formal: "tier(a) = max { tier(kind(c)) | c ∈ checks(a), passed(c), kind(c) ≠ trust }",
         why: "Tiers are derived from evidence, never declared, so they can't overstate it. Only a verifier gives `proven`: tests try some inputs, Verus covers all of them.",
     }
@@ -41,6 +42,7 @@ axiomata::axioms! {
     /// whatever its other checks or its kind.
     pub CORE_2: invariant {
         state: locked,
+        proven_by: [crate::model::judge],
         formal: "¬retired(a) ⇒ (status(a) = failing ⇔ ∃ c ∈ checks(a) : failed(c))",
         why: "One failing check is enough to doubt an axiom; passing checks can't outvote it.",
     }
@@ -50,6 +52,7 @@ axiomata::axioms! {
     /// unverified if it has none. A retired axiom is retired.
     pub CORE_3: invariant {
         state: locked,
+        proven_by: [crate::model::judge],
         depends: [CORE_2],
         why: "Every axiom gets exactly one status, and the absence of evidence is visible.",
     }
@@ -127,6 +130,10 @@ axiomata::axioms! {
     pub CORE_13: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [
+            crate::state::review_pending,
+            crate::state::lemma_reviewed_after_any_command,
+        ],
         why: "`axiomata check` and `explain` flagged every agent-written axiom as needing review, including ones a person had already accepted or locked, so the flag no longer told anyone what was waiting on them.",
     }
 
@@ -137,6 +144,7 @@ axiomata::axioms! {
     pub CORE_14: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::state::step],
         why: "States were changed by editing source by hand. Commands make the common moves one step, and leave the moves that loosen a commitment (unlocking, un-retiring) to a deliberate edit.",
     }
 
