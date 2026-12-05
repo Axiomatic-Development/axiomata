@@ -310,6 +310,199 @@ pub fn compare(definition: &String, locked: &[LockedCheck], current: Option<&Cur
     r
 }
 
+/// Where a named axiom stands for `axiomata lock <ID>...`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Missing,
+    NotLocked,
+    Failing,
+    Ready,
+}
+
+/// Where an entry of the new lockfile comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The existing entry at this index, kept as it was.
+    Kept(usize),
+    /// A fresh entry for the named axiom at this index.
+    Written(usize),
+}
+
+/// Why `axiomata lock <ID>...` refused: the named axiom at `index` and where it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refused {
+    pub index: usize,
+    pub standing: Standing,
+}
+
+/// Whether `id` is among `ids`.
+pub open spec fn named(ids: Seq<String>, id: String) -> bool {
+    exists|i: int| 0 <= i < ids.len() && (#[trigger] ids[i])@ == id@
+}
+
+/// Whether `out` writes a fresh entry for the named axiom at index `i`.
+pub open spec fn writes(out: Seq<Source>, i: int) -> bool {
+    out.contains(Source::Written(i as usize))
+}
+
+/// Plans `axiomata lock <ID>...` (CORE-15): given the IDs of the existing entries and the
+/// named axioms with where each stands, the new lockfile writes a fresh entry for every named
+/// axiom and keeps every other existing entry as it was, and nothing else. It refuses,
+/// planning nothing, exactly when a named axiom is missing, not locked or failing.
+pub fn plan_update(existing: &[String], ids: &[String], standing: &[Standing]) -> (r: Result<
+    Vec<Source>,
+    Refused,
+>)
+    requires
+        ids.len() == standing.len(),
+    ensures
+        r is Err <==> exists|i: int| 0 <= i < standing.len() && !(#[trigger] standing[i] is Ready),
+        r matches Err(x) ==> x.index < ids.len(),
+        r matches Err(x) ==> standing[x.index as int] == x.standing,
+        r matches Err(x) ==> !(x.standing is Ready),
+        r matches Ok(out) ==> {
+            &&& forall|i: int| 0 <= i < ids.len() ==> #[trigger] writes(out@, i)
+            &&& forall|e: int|
+                0 <= e < existing.len() ==> (out@.contains(Source::Kept(e as usize)) <==> !named(
+                    ids@,
+                    #[trigger] existing[e],
+                ))
+            &&& forall|k: int|
+                0 <= k < out.len() ==> match #[trigger] out[k] {
+                    Source::Kept(e) => e < existing.len(),
+                    Source::Written(i) => i < ids.len(),
+                }
+        },
+{
+    let mut i: usize = 0;
+    while i < standing.len()
+        invariant
+            i <= standing.len(),
+            ids.len() == standing.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] standing[j] is Ready,
+        decreases standing.len() - i,
+    {
+        match standing[i] {
+            Standing::Ready => {},
+            other => return Err(Refused { index: i, standing: other }),
+        }
+        i += 1;
+    }
+    let mut out: Vec<Source> = Vec::new();
+    let mut e: usize = 0;
+    while e < existing.len()
+        invariant
+            e <= existing.len(),
+            forall|k: int|
+                0 <= k < out.len() ==> match #[trigger] out[k] {
+                    Source::Kept(x) => x < e,
+                    Source::Written(_) => false,
+                },
+            forall|x: int|
+                0 <= x < e ==> (out@.contains(Source::Kept(x as usize)) <==> !named(
+                    ids@,
+                    #[trigger] existing[x],
+                )),
+        decreases existing.len() - e,
+    {
+        let mut j: usize = 0;
+        let mut found = false;
+        while j < ids.len()
+            invariant
+                j <= ids.len(),
+                e < existing.len(),
+                found == exists|m: int| 0 <= m < j && (#[trigger] ids[m])@ == existing[e as int]@,
+            decreases ids.len() - j,
+        {
+            if ids[j] == existing[e] {
+                found = true;
+            }
+            j += 1;
+        }
+        let ghost before = out@;
+        if !found {
+            out.push(Source::Kept(e));
+        }
+        proof {
+            assert forall|x: int| 0 <= x <= e implies (out@.contains(Source::Kept(x as usize))
+                <==> !named(ids@, #[trigger] existing[x])) by {
+                if x < e {
+                    if out@.contains(Source::Kept(x as usize)) && !before.contains(
+                        Source::Kept(x as usize),
+                    ) {
+                        let k = choose|k: int| 0 <= k < out.len() && out@[k] == Source::Kept(x as usize);
+                        assert(k == before.len());
+                    }
+                    if before.contains(Source::Kept(x as usize)) {
+                        let k = choose|k: int|
+                            0 <= k < before.len() && before[k] == Source::Kept(x as usize);
+                        assert(out@[k] == before[k]);
+                    }
+                } else {
+                    if found {
+                        if out@.contains(Source::Kept(x as usize)) {
+                            let k = choose|k: int| 0 <= k < out.len() && out@[k] == Source::Kept(x as usize);
+                            assert(before[k] == out@[k]);
+                        }
+                    } else {
+                        assert(out@[before.len() as int] == Source::Kept(e));
+                    }
+                }
+            }
+        }
+        e += 1;
+    }
+    let mut i: usize = 0;
+    while i < ids.len()
+        invariant
+            i <= ids.len(),
+            forall|k: int|
+                0 <= k < out.len() ==> match #[trigger] out[k] {
+                    Source::Kept(x) => x < existing.len(),
+                    Source::Written(x) => x < i,
+                },
+            forall|x: int|
+                0 <= x < existing.len() ==> (out@.contains(Source::Kept(x as usize)) <==> !named(
+                    ids@,
+                    #[trigger] existing[x],
+                )),
+            forall|x: int| 0 <= x < i ==> #[trigger] writes(out@, x),
+        decreases ids.len() - i,
+    {
+        let ghost before = out@;
+        out.push(Source::Written(i));
+        proof {
+            assert(out@[before.len() as int] == Source::Written(i));
+            assert forall|x: int| 0 <= x < existing.len() implies (out@.contains(
+                Source::Kept(x as usize),
+            ) <==> !named(ids@, #[trigger] existing[x])) by {
+                if out@.contains(Source::Kept(x as usize)) {
+                    let k = choose|k: int| 0 <= k < out.len() && out@[k] == Source::Kept(x as usize);
+                    assert(k < before.len());
+                    assert(before[k] == out@[k]);
+                }
+                if before.contains(Source::Kept(x as usize)) {
+                    let k = choose|k: int|
+                        0 <= k < before.len() && before[k] == Source::Kept(x as usize);
+                    assert(out@[k] == before[k]);
+                }
+            }
+            assert forall|x: int| 0 <= x < i + 1 implies #[trigger] writes(out@, x) by {
+                if x < i {
+                    assert(writes(before, x));
+                    let k = choose|k: int|
+                        0 <= k < before.len() && before[k] == Source::Written(x as usize);
+                    assert(out@[k] == before[k]);
+                } else {
+                    assert(out@[before.len() as int] == Source::Written(x as usize));
+                }
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
 }
 
 /// Builds the lockfile for the current state. Refuses if a locked axiom is failing.
@@ -321,29 +514,50 @@ pub fn build(reports: &[AxiomReport]) -> Result<Lockfile, String> {
     Ok(lock)
 }
 
-/// Approves only the axioms in `ids`: their entries are written for the current state, and
-/// every other entry of `existing` is kept as it was, so changes to other locked axioms still
-/// need their own approval (CORE-15). Refuses if a named axiom is missing, not locked or
-/// failing.
+/// Approves only the axioms in `ids`, as [`plan_update`] plans it: their entries are written
+/// for the current state, and every other entry of `existing` is kept as it was, so changes to
+/// other locked axioms still need their own approval (CORE-15). Refuses if a named axiom is
+/// missing, not locked or failing.
 pub fn update(
     existing: &Lockfile,
     reports: &[AxiomReport],
     ids: &BTreeSet<String>,
 ) -> Result<Lockfile, String> {
-    let mut axioms: BTreeMap<String, LockedAxiom> = existing
-        .axioms
+    let existing_ids: Vec<String> = existing.axioms.keys().cloned().collect();
+    let ids: Vec<String> = ids.iter().cloned().collect();
+    let named: Vec<Option<&AxiomReport>> = ids
         .iter()
-        .filter(|(id, _)| !ids.contains(*id))
-        .map(|(id, a)| (id.clone(), a.clone()))
+        .map(|id| reports.iter().find(|r| &r.def.id == id))
         .collect();
-    for id in ids {
-        let Some(r) = reports.iter().find(|r| &r.def.id == id) else {
-            return Err(format!("{id} is not among the axioms checked"));
-        };
-        if r.def.state != "locked" {
-            return Err(format!("{id} is {}, not locked", r.def.state));
+    let standing: Vec<Standing> = named
+        .iter()
+        .map(|r| match r {
+            None => Standing::Missing,
+            Some(r) if r.def.state != "locked" => Standing::NotLocked,
+            Some(r) if r.status == Status::Failing => Standing::Failing,
+            Some(_) => Standing::Ready,
+        })
+        .collect();
+    let plan = plan_update(&existing_ids, &ids, &standing).map_err(|refused| {
+        let id = &ids[refused.index];
+        match (refused.standing, named[refused.index]) {
+            (Standing::NotLocked, Some(r)) => format!("{id} is {}, not locked", r.def.state),
+            (Standing::Failing, _) => format!("{id} is failing; fix it before locking it"),
+            _ => format!("{id} is not among the axioms checked"),
         }
-        axioms.insert(id.clone(), entry(r)?);
+    })?;
+    let mut axioms = BTreeMap::new();
+    for source in plan {
+        match source {
+            Source::Kept(e) => {
+                let id = &existing_ids[e];
+                axioms.insert(id.clone(), existing.axioms[id].clone());
+            }
+            Source::Written(i) => {
+                let r = named[i].expect("a planned axiom was found");
+                axioms.insert(ids[i].clone(), entry(r)?);
+            }
+        }
     }
     Ok(Lockfile { axioms })
 }

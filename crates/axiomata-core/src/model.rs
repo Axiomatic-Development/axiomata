@@ -244,6 +244,59 @@ proof fn lemma_push(checks: Seq<Evidence>, c: Evidence)
     }
 }
 
+/// For each ID, the first earlier position with the same ID, if any (CORE-10). `r[i]` is
+/// `None` exactly for the first occurrence of each ID; otherwise it names that first one.
+pub fn first_seen(ids: &[String]) -> (r: Vec<Option<usize>>)
+    ensures
+        r.len() == ids.len(),
+        forall|i: int|
+            0 <= i < ids.len() ==> match #[trigger] r[i] {
+                None => forall|k: int| 0 <= k < i ==> ids[k]@ != ids[i]@,
+                Some(j) => j < i && ids[j as int]@ == ids[i]@ && forall|k: int|
+                    0 <= k < j ==> ids[k]@ != ids[i]@,
+            },
+{
+    let mut r: Vec<Option<usize>> = Vec::new();
+    let mut i: usize = 0;
+    while i < ids.len()
+        invariant
+            i <= ids.len(),
+            r.len() == i,
+            forall|x: int|
+                0 <= x < i ==> match #[trigger] r[x] {
+                    None => forall|k: int| 0 <= k < x ==> ids[k]@ != ids[x]@,
+                    Some(j) => j < x && ids[j as int]@ == ids[x]@ && forall|k: int|
+                        0 <= k < j ==> ids[k]@ != ids[x]@,
+                },
+        decreases ids.len() - i,
+    {
+        let mut j: usize = 0;
+        let mut found: Option<usize> = None;
+        while j < i
+            invariant
+                i < ids.len(),
+                j <= i,
+                found is None ==> forall|k: int| 0 <= k < j ==> ids[k]@ != ids[i as int]@,
+                found matches Some(f) ==> f < j && ids[f as int]@ == ids[i as int]@ && forall|
+                    k: int,
+                | 0 <= k < f ==> ids[k]@ != ids[i as int]@,
+            decreases i - j,
+        {
+            if found.is_none() && ids[j] == ids[i] {
+                found = Some(j);
+            }
+            j += 1;
+        }
+        let ghost before = r@;
+        r.push(found);
+        proof {
+            assert forall|x: int| 0 <= x < i implies r@[x] == before[x] by {}
+        }
+        i += 1;
+    }
+    r
+}
+
 /// The tier a kind of check gives when it passes. Trust checks give none: trusting is not
 /// evidence.
 pub fn tier_of_kind(kind: CheckKind) -> (r: Option<Tier>)
@@ -500,16 +553,21 @@ pub fn is_fatal(problem: &str) -> bool {
 pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
     let mut problems = run.problems.clone();
 
+    let declared: Vec<String> = run.axioms.iter().map(|a| a.id.clone()).collect();
     let mut defs: BTreeMap<String, AxiomDef> = BTreeMap::new();
-    for def in &run.axioms {
-        if let Some(prev) = defs.get(&def.id) {
-            problems.push(format!(
-                "duplicate axiom ID {} ({}:{} and {}:{})",
-                def.id, prev.file, prev.line, def.file, def.line
-            ));
-            continue;
+    for (def, first) in run.axioms.iter().zip(first_seen(&declared)) {
+        match first {
+            Some(j) => {
+                let prev = &run.axioms[j];
+                problems.push(format!(
+                    "duplicate axiom ID {} ({}:{} and {}:{})",
+                    def.id, prev.file, prev.line, def.file, def.line
+                ));
+            }
+            None => {
+                defs.insert(def.id.clone(), def.clone());
+            }
         }
-        defs.insert(def.id.clone(), def.clone());
     }
 
     let mut checks_by_axiom: BTreeMap<String, Vec<CheckRecord>> = BTreeMap::new();

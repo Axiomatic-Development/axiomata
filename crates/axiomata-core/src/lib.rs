@@ -102,6 +102,7 @@ axiomata::axioms! {
     /// reported with both locations, and the run fails.
     pub CORE_10: invariant {
         state: locked,
+        proven_by: [crate::model::first_seen],
         why: "An ID names one claim. Found by workspace mode's first run, when two packages both declared STACK-1.",
     }
 
@@ -159,6 +160,7 @@ axiomata::axioms! {
     pub CORE_15: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::lock::plan_update],
         depends: [CORE_5, CORE_6],
         why: "Locking one axiom must not quietly approve pending changes to others; each approval should cover what the person named.",
     }
