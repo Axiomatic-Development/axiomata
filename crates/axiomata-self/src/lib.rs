@@ -6,6 +6,8 @@ pub mod comments;
 
 #[cfg(test)]
 mod checks;
+#[cfg(test)]
+mod reach_checks;
 
 use std::path::PathBuf;
 
@@ -41,6 +43,22 @@ axiomata::axioms! {
         state: accepted,
         origin: agent,
         why: "The lock must cover a check's generators, constants and helpers (CORE-11) without tripping on unrelated edits to the same file.",
+    }
+
+    /// A check's other-files hash covers exactly the test code outside its own file that it
+    /// reaches, transitively: paths are resolved where they're written (through `use`
+    /// declarations and globs, `crate`, `self`, `super` and child modules, including
+    /// `#[path]`), and `impl` blocks of reached types and traits are included. Test code is
+    /// code under `#[cfg(test)]` or `#[cfg(kani)]`, on the item or a module around it, or in a
+    /// test or bench target. The walk stops at code that isn't test code and never enters
+    /// other crates. Changing code it doesn't reach, a doc comment, a comment or formatting
+    /// leaves the hash unchanged.
+    pub HASH_3: invariant {
+        state: proposed,
+        origin: agent,
+        depends: [HASH_2],
+        formal: "other(c) = { i ∈ reach⁺(c) \\ own(c) | test(i) }, where reach⁺ stops at ¬test(i)",
+        why: "The lock must cover check helpers wherever they live in the crate (CORE-12). Code that isn't test code is what the checks judge: covering it would make every change to it need a person's approval.",
     }
 }
 

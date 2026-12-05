@@ -155,7 +155,10 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
     }
 
     let kani_note = run_proofs(&scope, &mut run.checks, &paint);
-    let source_problems = model::fill_dependency_hashes(&mut run.checks, &scope.workspace_root);
+    let source_problems =
+        model::fill_dependency_hashes(&mut run.checks, &scope.workspace_root, |krate| {
+            scope.roots_of(krate)
+        });
 
     let (reports, mut problems) = model::evaluate(&run);
     problems.extend(source_problems);
