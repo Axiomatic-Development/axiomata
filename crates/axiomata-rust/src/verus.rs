@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use verus_syn::visit::Visit;
 use verus_syn::{Attribute, FnMode, ImplItem, Item, Signature, TraitItem, Type};
+use vstd::prelude::*;
 
 /// What part of an item a spec hash covers when the item is reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -693,7 +694,60 @@ pub fn error_summary(stderr: &str, max: usize) -> String {
     out.join("\n")
 }
 
-/// A Verus check's status and message (VERUS-1). It passes exactly when Verus verified the
+verus! {
+
+/// A Verus check's outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Passed,
+    Failed,
+    NotRun,
+}
+
+/// What Verus reported about a check's crate and item, when it ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Report {
+    /// Verus verified the crate without errors.
+    pub success: bool,
+    /// The named item is among the functions Verus processed.
+    pub processed: bool,
+    /// How many trusted escapes in the crate no locked assumption names.
+    pub unapproved: usize,
+}
+
+/// A Verus check's outcome (VERUS-1): passed exactly when Verus verified the crate without
+/// errors, processed the item, and the crate has no unapproved escape; not run exactly when
+/// Verus didn't run.
+pub open spec fn outcome_of(report: Option<Report>) -> Outcome {
+    match report {
+        None => Outcome::NotRun,
+        Some(r) => if r.success && r.processed && r.unapproved == 0 {
+            Outcome::Passed
+        } else {
+            Outcome::Failed
+        },
+    }
+}
+
+/// A Verus check's outcome, by [`outcome_of`] (VERUS-1).
+pub fn judge(report: Option<Report>) -> (r: Outcome)
+    ensures
+        r == outcome_of(report),
+{
+    match report {
+        None => Outcome::NotRun,
+        Some(r) => if r.success && r.processed && r.unapproved == 0 {
+            Outcome::Passed
+        } else {
+            Outcome::Failed
+        },
+    }
+}
+
+}
+
+/// A Verus check's status and message, with the outcome by [`judge`] (VERUS-1). It passes
+/// exactly when Verus verified the
 /// crate without errors, the item is among the functions Verus processed, and the crate has no
 /// escape that a locked assumption doesn't name. `result` is `None` when Verus didn't run, with
 /// the reason in `not_run`.
@@ -704,14 +758,22 @@ pub fn verdict(
     unapproved: &[&Escape],
     errors: &str,
 ) -> (&'static str, Option<String>) {
-    let Some(result) = result else {
+    let report = result.map(|r| Report {
+        success: r.success,
+        processed: r.functions.contains(key),
+        unapproved: unapproved.len(),
+    });
+    let Some(report) = report else {
         return ("not_run", Some(not_run.to_string()));
     };
+    if judge(Some(report)) == Outcome::Passed {
+        return ("passed", None);
+    }
     let mut reasons = Vec::new();
-    if !result.success {
+    if !report.success {
         let mut r = format!(
             "Verus did not verify the crate ({} error(s))",
-            result.errors.max(1)
+            result.map(|r| r.errors).unwrap_or_default().max(1)
         );
         if !errors.is_empty() {
             r.push_str(":\n");
@@ -719,7 +781,7 @@ pub fn verdict(
         }
         reasons.push(r);
     }
-    if !result.functions.contains(key) {
+    if !report.processed {
         reasons.push(format!(
             "Verus did not verify `{key}`: it is missing, or outside verus!"
         ));
@@ -742,11 +804,7 @@ pub fn verdict(
             list.join(", ")
         ));
     }
-    if reasons.is_empty() {
-        ("passed", None)
-    } else {
-        ("failed", Some(reasons.join("\n")))
-    }
+    ("failed", Some(reasons.join("\n")))
 }
 
 /// Escapes no locked assumption names. `approved` maps a trusted path to whether the

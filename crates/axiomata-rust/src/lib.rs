@@ -19,6 +19,7 @@ axiomata::axioms! {
     /// that isn't a package, it covers every member, or only those chosen with `-p`.
     pub CORE_9: invariant {
         state: locked,
+        proven_by: [crate::workspace::covers],
         why: "What a run covers must be predictable from where it's run.",
     }
 
@@ -38,6 +39,7 @@ axiomata::axioms! {
     pub VERUS_1: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::verus::judge],
         depends: [VERUS_3, VERUS_4],
         formal: "passed(c) ⇔ success(crate(c)) ∧ item(c) ∈ processed(crate(c)) ∧ unapproved(crate(c)) = ∅",
         why: "Verus checks a crate as a whole: a proof can rest on the contract of any function in it, so one error, or one piece of unapproved trust, leaves every spec in the crate unproven.",
