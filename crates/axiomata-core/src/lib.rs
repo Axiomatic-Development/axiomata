@@ -79,6 +79,7 @@ axiomata::axioms! {
     /// removing one of its checks, unlocking it, or removing it. Adding a check is not.
     pub CORE_6: invariant {
         state: locked,
+        proven_by: [crate::lock::compare],
         depends: [CORE_7],
         why: "Locked axioms are the goalposts; nobody, agent or person, moves them without approval.",
     }
@@ -111,6 +112,7 @@ axiomata::axioms! {
     pub CORE_11: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::lock::compare],
         depends: [CORE_6],
         why: "Found while preparing 0.0.1: GUARD-5's list of install commands could shrink without tripping its lock, because only the check function was hashed.",
     }
@@ -122,6 +124,7 @@ axiomata::axioms! {
     pub CORE_12: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::lock::compare],
         depends: [CORE_11],
         why: "Helpers and generators shared between check files could be weakened without tripping the lock, because CORE-11 only reads a check's own file.",
     }
