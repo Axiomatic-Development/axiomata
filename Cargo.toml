@@ -4,6 +4,8 @@ members = [
     "crates/axiomata",
     "crates/axiomata-macros",
     "crates/axiomata-hash",
+    "crates/axiomata-core",
+    "crates/axiomata-rust",
     "crates/axiomata-cli",
     "crates/axiomata-self",
     "examples/ledger",
@@ -18,7 +20,7 @@ repository = "https://github.com/Axiomatic-Development/axiomata"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_only)", "cfg(verus_keep_ghost)", "cfg(verus_keep_ghost_body)"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
@@ -27,6 +29,8 @@ all = { level = "warn", priority = -1 }
 axiomata = { path = "crates/axiomata", version = "0.1.0" }
 axiomata-macros = { path = "crates/axiomata-macros", version = "0.1.0" }
 axiomata-hash = { path = "crates/axiomata-hash", version = "0.1.0" }
+axiomata-core = { path = "crates/axiomata-core", version = "0.1.0" }
+axiomata-rust = { path = "crates/axiomata-rust", version = "0.1.0" }
 axiomata-cli = { path = "crates/axiomata-cli", version = "0.1.0" }
 proc-macro2 = "1"
 quote = "1"
@@ -36,3 +40,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 proptest = "1"
+verus_syn = { version = "=0.0.0-2026-11-01-0251", features = ["full", "visit", "extra-traits"] }
+vstd = "=0.0.0-2026-11-29-0413"

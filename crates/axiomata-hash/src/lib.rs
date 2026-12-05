@@ -53,6 +53,24 @@ fn canonical_tokens(tokens: TokenStream, out: &mut String) {
     }
 }
 
+/// Hash of a set of token streams by meaning: doc comments (at any depth), comments,
+/// whitespace and trailing commas don't change it, and neither does the order of the parts.
+/// Used for code other than test checks, such as Verus specs (VERUS-2).
+pub fn tokens_hash(parts: impl IntoIterator<Item = TokenStream>) -> String {
+    digest(parts.into_iter().map(|tokens| {
+        let mut s = String::new();
+        canonical_tokens(strip_docs(tokens), &mut s);
+        s
+    }))
+}
+
+/// Every identifier in `tokens`, at any depth.
+pub fn token_idents(tokens: TokenStream) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    idents(tokens, &mut out);
+    out
+}
+
 /// Parses `src` as a function and hashes it.
 pub fn check_hash_of(src: &str) -> syn::Result<String> {
     Ok(check_hash(&syn::parse_str::<ItemFn>(src)?))

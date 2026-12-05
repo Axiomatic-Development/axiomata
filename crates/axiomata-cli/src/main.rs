@@ -1,22 +1,32 @@
 //! `axiomata`: run every axiom's checks, report their status, guard locked axioms.
 
-use axiomata_cli::guard::{self, CheckOutcome, Decision};
-use axiomata_cli::model::{self, AxiomReport, CheckRecord, Status, crate_of};
-use axiomata_cli::workspace::{self, Scope};
-use axiomata_cli::{kani, lock};
+use axiomata_core::guard::{self, CheckOutcome, Decision};
+use axiomata_core::lock;
+use axiomata_core::model::{self, AxiomReport, Status};
+use axiomata_core::state::{self, Command as StateCommand};
+use axiomata_rust::collect::{self, Failure};
+use axiomata_rust::state_edit;
+use axiomata_rust::workspace::{self, Scope};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
-axiomata: state what must be true, and check it.
+axiomata: state what must be true, and prove it.
 
 Usage:
-  axiomata check [options]   Run every check, report each axiom's status, verify lockfiles.
+  axiomata check [options]   Check every axiom (Verus specs and tests), report each one's
+                             status, verify lockfiles.
   axiomata lock [options]    Run every check, then approve the current locked axioms by
                              writing each package's axiomata.lock. Commit them to make it count.
+  axiomata lock <ID>... [options]
+                             Mark these axioms locked, run every check, and approve only them:
+                             other lockfile entries stay as they were.
+  axiomata accept <ID>...    Mark proposed axioms accepted.
+  axiomata retire <ID>...    Mark axioms retired. Retiring a locked one needs `axiomata lock`.
 
   axiomata explain <ID>      Show an axiom in full, as of the last check.
   axiomata hook <event>      For Claude Code hooks: `pre-tool-use` or `stop`. Reads the
@@ -26,6 +36,9 @@ Usage:
 
 Options:
   -v, --verbose          Also show formal statements and every check.
+
+Status: proven (Verus verified its specs), tested (only tests passed), FAILING, assumed,
+unchecked (checks exist but none ran), unverified (no checks).
       --json             Print the manifest instead of the report.
   -p, --package <name>   Check only this workspace member (repeatable).
       --workspace        Check every workspace member, wherever it's run.
@@ -38,6 +51,8 @@ struct Options {
     json: bool,
     packages: Vec<String>,
     all: bool,
+    /// For `lock <ID>...`: the axioms to approve. Empty approves every locked axiom.
+    ids: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -49,6 +64,23 @@ fn main() -> ExitCode {
         }
         Some("hook") => return hook(args.get(1).map(String::as_str)),
         Some("explain") => return explain(args.get(1).map(String::as_str)),
+        Some(name @ ("accept" | "retire")) => {
+            let command = StateCommand::parse(name).expect("accept and retire are commands");
+            return match set_states(command, &args[1..]) {
+                Ok(changed) => {
+                    if command == StateCommand::Retire
+                        && changed.iter().any(|(_, from)| from == "locked")
+                    {
+                        println!("Retiring a locked axiom needs approval: run `axiomata lock`.");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("axiomata: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some("check") => Mode::Check,
         Some("lock") => Mode::Lock,
         Some("-h" | "--help" | "help") | None => {
@@ -65,6 +97,7 @@ fn main() -> ExitCode {
         json: false,
         packages: Vec::new(),
         all: false,
+        ids: Vec::new(),
     };
     let mut rest = args.iter().skip(1);
     while let Some(arg) = rest.next() {
@@ -79,11 +112,18 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
+            id if mode == Mode::Lock && !id.starts_with('-') => options.ids.push(id.to_string()),
             other => {
                 eprintln!("axiomata: unknown option `{other}`\n\n{USAGE}");
                 return ExitCode::from(2);
             }
         }
+    }
+    if !options.ids.is_empty()
+        && let Err(e) = set_states(StateCommand::Lock, &options.ids)
+    {
+        eprintln!("axiomata: {e}");
+        return ExitCode::FAILURE;
     }
     run(mode, &options)
 }
@@ -110,59 +150,32 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    if !options.json {
-        eprintln!("{}", paint.dim("Running checks (cargo test)…"));
-    }
-    let mut cargo = Command::new("cargo");
-    cargo.args(["test", "--no-fail-fast"]);
-    for p in &scope.packages {
-        cargo.args(["-p", &p.name]);
-    }
-    let test = match cargo
-        .env("AXIOMATA_OUT", &out)
-        .current_dir(&scope.root)
-        .output()
-    {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("axiomata: could not run cargo: {e}");
+    let quiet = options.json;
+    let progress = |msg: &str| {
+        if !quiet {
+            eprintln!("{}", paint.dim(msg));
+        }
+    };
+    let collected = match collect::collect(&scope, &out, &progress) {
+        Ok(c) => c,
+        Err(Failure::Compile(stderr)) => {
+            eprintln!("{stderr}");
+            eprintln!("axiomata: the code does not compile, so no checks ran.");
+            return ExitCode::from(2);
+        }
+        Err(Failure::Other(e)) => {
+            eprintln!("axiomata: {e}");
             return ExitCode::from(2);
         }
     };
-    let stderr = String::from_utf8_lossy(&test.stderr);
-    if stderr.contains("could not compile") {
-        eprintln!("{stderr}");
-        eprintln!("axiomata: the code does not compile, so no checks ran.");
-        return ExitCode::from(2);
-    }
-
-    let mut run = match model::load(&out) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("axiomata: cannot read results: {e}");
-            return ExitCode::from(2);
-        }
-    };
+    let run = collected.run;
     if run.axioms.is_empty() {
         eprintln!("axiomata: no axioms found. Declare some with `axiomata::axioms! {{ ... }}`.");
         return ExitCode::from(2);
     }
-    for a in &mut run.axioms {
-        a.package = scope
-            .package_of_crate(crate_of(&a.module))
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "?".into());
-    }
-
-    let kani_note = run_proofs(&scope, &mut run.checks, &paint);
-    let source_problems =
-        model::fill_dependency_hashes(&mut run.checks, &scope.workspace_root, |krate| {
-            scope.roots_of(krate)
-        });
 
     let (reports, mut problems) = model::evaluate(&run);
-    problems.extend(source_problems);
-    if !test.status.success() && !run.checks.iter().any(|c| c.status == "failed") {
+    if collected.unattributed_test_failure {
         problems.push("cargo test reported failures in tests that support no axiom".into());
     }
 
@@ -181,6 +194,9 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
             .collect()
     };
 
+    if mode == Mode::Lock && !options.ids.is_empty() {
+        return lock_named(&lockable, &reports, &options.ids);
+    }
     if mode == Mode::Lock {
         let mut built = Vec::new();
         for p in &lockable {
@@ -239,7 +255,7 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
             &reports,
             &verdict,
             &problems,
-            kani_note,
+            &collected.notes,
             options.verbose,
             &paint,
         );
@@ -254,60 +270,6 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
     }
 }
 
-/// Runs Kani once for each package with proofs, if Kani is installed, and fills in results.
-/// Returns a note for the report when proofs could not run.
-fn run_proofs(scope: &Scope, checks: &mut [CheckRecord], paint: &Paint) -> Option<String> {
-    let proofs = checks.iter().filter(|c| c.tier == "proof").count();
-    if proofs == 0 {
-        return None;
-    }
-    let installed = Command::new("cargo")
-        .args(["kani", "--version"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !installed {
-        return Some(format!(
-            "Kani is not installed, so {proofs} proof check(s) did not run. \
-             Install: cargo install --locked kani-verifier && cargo kani setup"
-        ));
-    }
-    let mut notes = Vec::new();
-    for package in &scope.packages {
-        let in_package = |c: &CheckRecord| package.crates.iter().any(|k| k == crate_of(&c.module));
-        if !checks.iter().any(|c| c.tier == "proof" && in_package(c)) {
-            continue;
-        }
-        eprintln!(
-            "{}",
-            paint.dim(&format!("Running proofs in {} (cargo kani)…", package.name))
-        );
-        match Command::new("cargo")
-            .args(["kani", "-p", &package.name])
-            .current_dir(&scope.root)
-            .output()
-        {
-            Ok(out) => {
-                let results = kani::parse(&String::from_utf8_lossy(&out.stdout));
-                let mut mine: Vec<CheckRecord> =
-                    checks.iter().filter(|c| in_package(c)).cloned().collect();
-                kani::apply(&results, &mut mine);
-                for c in checks.iter_mut().filter(|c| in_package(c)) {
-                    if let Some(updated) = mine.iter().find(|m| m.path() == c.path()) {
-                        c.status = updated.status.clone();
-                        c.message = updated.message.clone();
-                    }
-                }
-            }
-            Err(e) => notes.push(format!(
-                "cargo kani failed to start for {}: {e}",
-                package.name
-            )),
-        }
-    }
-    (!notes.is_empty()).then(|| notes.join("\n"))
-}
-
 fn write_manifest(
     scope: &Scope,
     reports: &[AxiomReport],
@@ -316,12 +278,13 @@ fn write_manifest(
 ) -> serde_json::Value {
     let count = |s: Status| reports.iter().filter(|r| r.status == s).count();
     let manifest = json!({
-        "version": 1,
+        "version": 2,
         "scope": scope.label(),
         "packages": scope.packages.iter().map(|p| &p.name).collect::<Vec<_>>(),
         "summary": {
             "axioms": reports.len(),
-            "holds": count(Status::Holds),
+            "proven": count(Status::Proven),
+            "tested": count(Status::Tested),
             "failing": count(Status::Failing),
             "assumed": count(Status::Assumed),
             "unchecked": count(Status::Unchecked),
@@ -348,7 +311,7 @@ fn print_report(
     reports: &[AxiomReport],
     verdict: &lock::Verdict,
     problems: &[String],
-    kani_note: Option<String>,
+    notes: &[String],
     verbose: bool,
     paint: &Paint,
 ) {
@@ -366,20 +329,22 @@ fn print_report(
             }
         }
         let status = match r.status {
-            Status::Holds => paint.green(r.status.label()),
+            Status::Proven => paint.green(r.status.label()),
+            Status::Tested => paint.cyan(r.status.label()),
             Status::Failing => paint.red(r.status.label()),
             Status::Unverified | Status::Unchecked => paint.yellow(r.status.label()),
             _ => paint.dim(r.status.label()),
         };
         let mut extra = Vec::new();
-        if let Some(t) = &r.tier {
-            extra.push(format!("by {t}"));
-        }
         let not_run = r.checks.iter().filter(|c| c.status == "not_run").count();
         if not_run > 0 {
-            extra.push(format!("{not_run} proof not run"));
+            extra.push(format!("{not_run} spec(s) not checked"));
         }
-        if r.def.origin == "agent" {
+        let trusted = r.checks.iter().filter(|c| c.kind == "trust").count();
+        if trusted > 0 {
+            extra.push(format!("trusts {trusted} item(s)"));
+        }
+        if r.def.needs_review() {
             extra.push("proposed by agent, needs review".into());
         }
         if !r.at_risk_from.is_empty() {
@@ -414,9 +379,10 @@ fn print_report(
                     match c.status.as_str() {
                         "passed" => paint.green("✓"),
                         "failed" => paint.red("✗"),
+                        "trusted" => paint.yellow("!"),
                         _ => paint.yellow("·"),
                     },
-                    c.tier,
+                    c.kind,
                     paint.dim(&c.path())
                 );
             }
@@ -465,14 +431,15 @@ fn print_report(
             println!("{} {p}", paint.yellow("problem:"));
         }
     }
-    if let Some(n) = kani_note {
-        println!("{}", paint.dim(&n));
+    for n in notes {
+        println!("{}", paint.dim(n));
     }
 
     let count = |s: Status| reports.iter().filter(|r| r.status == s).count();
     let mut parts = Vec::new();
     for (s, word) in [
-        (Status::Holds, "hold"),
+        (Status::Proven, "proven"),
+        (Status::Tested, "tested"),
         (Status::Failing, "failing"),
         (Status::Assumed, "assumed"),
         (Status::Unchecked, "unchecked"),
@@ -522,6 +489,9 @@ impl Paint {
     }
     fn yellow(&self, s: &str) -> String {
         self.wrap("33", s)
+    }
+    fn cyan(&self, s: &str) -> String {
+        self.wrap("36", s)
     }
 }
 
@@ -644,6 +614,20 @@ fn explain(id: Option<&str>) -> ExitCode {
         eprintln!("axiomata: explain needs an axiom ID, e.g. `axiomata explain LEDGER-1`");
         return ExitCode::from(2);
     };
+    match find_axiom(id) {
+        Some((axiom, path)) => {
+            print_explanation(&axiom, &path);
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("axiomata: no axiom {id} in any manifest here; run `axiomata check` first");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Axiom `id` as the nearest manifest records it, from here up, with the manifest's path.
+fn find_axiom(id: &str) -> Option<(serde_json::Value, PathBuf)> {
     let mut dir = std::env::current_dir().unwrap_or_default();
     loop {
         let path = dir.join(".axiomata").join("manifest.json");
@@ -653,14 +637,137 @@ fn explain(id: Option<&str>) -> ExitCode {
                 .as_array()
                 .and_then(|list| list.iter().find(|a| a["id"] == id))
         {
-            print_explanation(axiom, &path);
-            return ExitCode::SUCCESS;
+            return Some((axiom.clone(), path));
         }
         if !dir.pop() {
-            eprintln!("axiomata: no axiom {id} in any manifest here; run `axiomata check` first");
-            return ExitCode::FAILURE;
+            return None;
         }
     }
+}
+
+/// Moves each axiom in `ids` to the state `command` gives it (CORE-14), by editing its
+/// `axioms!` block (EDIT-1). Finds each one in the file the last check recorded for it, and
+/// checks every move before writing any. Returns the IDs it changed, with their previous state.
+fn set_states(command: StateCommand, ids: &[String]) -> Result<Vec<(String, String)>, String> {
+    if ids.is_empty() {
+        return Err(format!(
+            "{} needs axiom IDs, e.g. `axiomata {} LEDGER-1`",
+            command.name(),
+            command.name()
+        ));
+    }
+    let root = workspace::resolve(&[], true)?.workspace_root;
+    let mut by_file: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let (axiom, _) = find_axiom(id).ok_or_else(|| {
+            format!("no axiom {id} in any manifest here; run `axiomata check` first")
+        })?;
+        let file = root.join(axiom["file"].as_str().unwrap_or_default());
+        by_file.entry(file).or_default().push(id.clone());
+    }
+
+    let mut edits = Vec::new();
+    let mut changed = Vec::new();
+    let mut report = Vec::new();
+    for (file, axioms) in by_file {
+        let mut src = std::fs::read_to_string(&file)
+            .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+        let original = src.clone();
+        for id in axioms {
+            let from = state_edit::state_of(&src, &id)?;
+            let to = state::transition(command, &from)
+                .map_err(|why| format!("cannot {} {id}: {why}", command.name()))?;
+            let shown = file
+                .strip_prefix(&root)
+                .unwrap_or(&file)
+                .display()
+                .to_string();
+            if from == to {
+                report.push(format!("{id} is already {to}"));
+                continue;
+            }
+            src = state_edit::set_state(&src, &id, to)?;
+            report.push(format!("{id}: {from} → {to}  ({shown})"));
+            changed.push((id, from));
+        }
+        if src != original {
+            edits.push((file, src));
+        }
+    }
+    for (file, src) in edits {
+        std::fs::write(&file, src).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+    }
+    for line in report {
+        println!("{line}");
+    }
+    Ok(changed)
+}
+
+/// `axiomata lock <ID>...`: approves only the named axioms, in their packages' lockfiles,
+/// keeping every other entry (CORE-15). Writes nothing unless every package's update succeeds.
+fn lock_named(
+    lockable: &[&workspace::Package],
+    reports: &[AxiomReport],
+    ids: &[String],
+) -> ExitCode {
+    let ids: BTreeSet<String> = ids.iter().cloned().collect();
+    if let Some(missing) = ids
+        .iter()
+        .find(|id| !reports.iter().any(|r| &r.def.id == *id))
+    {
+        eprintln!("axiomata: not locking anything: {missing} is not among the axioms checked");
+        return ExitCode::FAILURE;
+    }
+    let mut built = Vec::new();
+    for p in lockable {
+        let package_reports: Vec<AxiomReport> = reports
+            .iter()
+            .filter(|r| r.def.package == p.name)
+            .cloned()
+            .collect();
+        let named: BTreeSet<String> = package_reports
+            .iter()
+            .map(|r| r.def.id.clone())
+            .filter(|id| ids.contains(id))
+            .collect();
+        if named.is_empty() {
+            continue;
+        }
+        let path = p.dir.join(lock::FILE);
+        let existing = match std::fs::read_to_string(&path) {
+            Ok(text) => match toml::from_str::<lock::Lockfile>(&text) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("axiomata: {} is unreadable: {e}", path.display());
+                    return ExitCode::from(2);
+                }
+            },
+            Err(_) => lock::Lockfile::default(),
+        };
+        match lock::update(&existing, &package_reports, &named) {
+            Ok(l) => built.push((path, l)),
+            Err(e) => {
+                eprintln!("axiomata: not locking anything: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    for (path, l) in &built {
+        if let Err(e) = std::fs::write(path, lock::to_toml(l)) {
+            eprintln!("axiomata: cannot write {}: {e}", path.display());
+            return ExitCode::from(2);
+        }
+    }
+    println!(
+        "Approved {} in {} lockfile(s); other entries are unchanged. Commit them to make the approval count.",
+        ids.iter().cloned().collect::<Vec<_>>().join(", "),
+        built.len()
+    );
+    ExitCode::SUCCESS
 }
 
 fn print_explanation(a: &serde_json::Value, manifest: &Path) {
@@ -694,18 +801,27 @@ fn print_explanation(a: &serde_json::Value, manifest: &Path) {
     if let Some(w) = a["why"].as_str() {
         println!("Why:         {w}");
     }
-    let tier = a["tier"]
-        .as_str()
-        .map(|t| format!(" by {t}"))
-        .unwrap_or_default();
-    println!("Status:      {}{tier}", text("status"));
+    println!("Status:      {}", text("status"));
     println!("Depends on:  {}", list("depends"));
     println!("Depended on: {}", list("dependents"));
     if a["at_risk_from"].as_array().is_some_and(|v| !v.is_empty()) {
         println!("At risk:     depends on failing {}", list("at_risk_from"));
     }
     if a["origin"] == "agent" {
-        println!("Origin:      proposed by an agent; needs a person's review");
+        if a["state"] == "proposed" {
+            println!("Origin:      proposed by an agent; needs a person's review");
+        } else {
+            println!(
+                "Origin:      proposed by an agent; reviewed ({})",
+                text("state")
+            );
+        }
+    }
+    if a["proven_by"].as_array().is_some_and(|v| !v.is_empty()) {
+        println!("Proven by:   {}", list("proven_by"));
+    }
+    if a["trusts"].as_array().is_some_and(|v| !v.is_empty()) {
+        println!("Trusts:      {}", list("trusts"));
     }
     println!("Declared:    {}:{}", text("file"), a["line"]);
     println!("\nChecks:");
@@ -718,7 +834,7 @@ fn print_explanation(a: &serde_json::Value, manifest: &Path) {
         println!(
             "  {:8} {:8} {}::{}  ({}:{})",
             s("status"),
-            s("tier"),
+            s("kind"),
             s("module"),
             s("check"),
             s("file"),

@@ -8,7 +8,7 @@
 
 use crate::model::{AxiomReport, Status};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const FILE: &str = "axiomata.lock";
 
@@ -18,7 +18,7 @@ pub struct Lockfile {
     pub axioms: BTreeMap<String, LockedAxiom>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LockedAxiom {
     pub definition: String,
     /// Check path -> `check-hash:own-file-hash:other-files-hash`. Entries written by 0.0.1
@@ -31,22 +31,51 @@ pub struct LockedAxiom {
 pub fn build(reports: &[AxiomReport]) -> Result<Lockfile, String> {
     let mut lock = Lockfile::default();
     for r in reports.iter().filter(|r| r.def.state == "locked") {
-        if r.status == Status::Failing {
-            return Err(format!("{} is failing; fix it before locking it", r.def.id));
-        }
-        lock.axioms.insert(
-            r.def.id.clone(),
-            LockedAxiom {
-                definition: r.definition_hash.clone(),
-                checks: r
-                    .checks
-                    .iter()
-                    .map(|c| (c.path(), format!("{}:{}", c.hash, c.deps)))
-                    .collect(),
-            },
-        );
+        lock.axioms.insert(r.def.id.clone(), entry(r)?);
     }
     Ok(lock)
+}
+
+/// Approves only the axioms in `ids`: their entries are written for the current state, and
+/// every other entry of `existing` is kept as it was, so changes to other locked axioms still
+/// need their own approval (CORE-15). Refuses if a named axiom is missing, not locked or
+/// failing.
+pub fn update(
+    existing: &Lockfile,
+    reports: &[AxiomReport],
+    ids: &BTreeSet<String>,
+) -> Result<Lockfile, String> {
+    let mut axioms: BTreeMap<String, LockedAxiom> = existing
+        .axioms
+        .iter()
+        .filter(|(id, _)| !ids.contains(*id))
+        .map(|(id, a)| (id.clone(), a.clone()))
+        .collect();
+    for id in ids {
+        let Some(r) = reports.iter().find(|r| &r.def.id == id) else {
+            return Err(format!("{id} is not among the axioms checked"));
+        };
+        if r.def.state != "locked" {
+            return Err(format!("{id} is {}, not locked", r.def.state));
+        }
+        axioms.insert(id.clone(), entry(r)?);
+    }
+    Ok(Lockfile { axioms })
+}
+
+/// The lockfile entry for a locked axiom as it is now.
+fn entry(r: &AxiomReport) -> Result<LockedAxiom, String> {
+    if r.status == Status::Failing {
+        return Err(format!("{} is failing; fix it before locking it", r.def.id));
+    }
+    Ok(LockedAxiom {
+        definition: r.definition_hash.clone(),
+        checks: r
+            .checks
+            .iter()
+            .map(|c| (c.path(), format!("{}:{}", c.hash, c.deps)))
+            .collect(),
+    })
 }
 
 pub fn to_toml(lock: &Lockfile) -> String {

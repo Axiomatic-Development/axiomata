@@ -15,6 +15,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The Verus release must match the vstd version in Cargo.toml, and its toolchain.
+  VERUS_VERSION: 0.2026.11.29.f823b28
+  VERUS_TOOLCHAIN: 1.100.0
 
 jobs:
   axioms:
@@ -25,6 +28,13 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+      - name: Install Verus
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/verus.zip" \
+            "https://github.com/verus-lang/verus/releases/download/release/${VERUS_VERSION}/verus-${VERUS_VERSION}-x86-linux.zip"
+          unzip -q "$RUNNER_TEMP/verus.zip" -d "$HOME/verus"
+          echo "$HOME/verus/verus-x86-linux" >> "$GITHUB_PATH"
+          rustup toolchain install "$VERUS_TOOLCHAIN" --profile minimal -c rustc-dev,llvm-tools
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -40,13 +50,3 @@ jobs:
           name: axiomata-manifest
           path: .axiomata/manifest.json
           if-no-files-found: ignore
-
-  proofs:
-    name: Kani proofs
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: model-checking/kani-github-action@v1
-        with:
-          kani-version: "0.68.0"
-          args: -p ledger

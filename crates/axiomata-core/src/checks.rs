@@ -1,19 +1,21 @@
-use crate::kani;
 use crate::lock::{self, Lockfile};
 use crate::model::{
-    AxiomDef, AxiomReport, CheckRecord, Run, Status, definition_hash, evaluate, is_fatal,
+    AxiomDef, AxiomReport, CheckRecord, Run, Status, Tier, definition_hash, evaluate, is_fatal,
 };
-use crate::workspace::{MetaPackage, MetaTarget, Metadata, scope_from};
-use crate::{
-    CORE_1, CORE_2, CORE_3, CORE_4, CORE_5, CORE_6, CORE_7, CORE_8, CORE_9, CORE_10, CORE_11,
-};
+use crate::{CORE_1, CORE_2, CORE_3, CORE_4, CORE_5, CORE_6, CORE_7, CORE_10, CORE_11, CORE_13};
 use axiomata::proptest::prelude::*;
 use axiomata::proptest::sample::Index;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 
-const TIERS: [&str; 3] = ["example", "property", "proof"];
-const STATUSES: [&str; 3] = ["passed", "failed", "not_run"];
+const KINDS: [&str; 4] = ["example", "property", "verus", "trust"];
+/// The tier each of [`KINDS`] gives when it passes, stated here independently of the model.
+const KIND_TIERS: [Option<Tier>; 4] = [
+    Some(Tier::Tested),
+    Some(Tier::Tested),
+    Some(Tier::Proven),
+    None,
+];
+const STATUSES: [&str; 4] = ["passed", "failed", "not_run", "trusted"];
 
 fn def(id: &str, kind: &str, depends: &[String]) -> AxiomDef {
     AxiomDef {
@@ -25,6 +27,8 @@ fn def(id: &str, kind: &str, depends: &[String]) -> AxiomDef {
         formal: None,
         why: None,
         depends: depends.to_vec(),
+        proven_by: vec![],
+        trusts: vec![],
         file: "f.rs".into(),
         line: 1,
         module: "m".into(),
@@ -32,12 +36,12 @@ fn def(id: &str, kind: &str, depends: &[String]) -> AxiomDef {
     }
 }
 
-fn check(axiom: &str, name: &str, tier: &str, status: &str) -> CheckRecord {
+fn check(axiom: &str, name: &str, kind: &str, status: &str) -> CheckRecord {
     CheckRecord {
         axiom: axiom.into(),
         check: name.into(),
         module: "m::checks".into(),
-        tier: tier.into(),
+        kind: kind.into(),
         status: status.into(),
         message: None,
         file: "f.rs".into(),
@@ -51,7 +55,7 @@ fn find<'a>(reports: &'a [AxiomReport], id: &str) -> &'a AxiomReport {
     reports.iter().find(|r| r.def.id == id).unwrap()
 }
 
-/// Checks with any mix of tiers and outcomes, for axiom `A-1`.
+/// Checks with any mix of kinds and outcomes, for axiom `A-1`.
 #[derive(Debug, Clone)]
 struct Checks(Vec<CheckRecord>);
 
@@ -59,12 +63,12 @@ impl Arbitrary for Checks {
     type Parameters = ();
     type Strategy = BoxedStrategy<Self>;
     fn arbitrary_with(_: ()) -> Self::Strategy {
-        prop::collection::vec((0..3usize, 0..3usize), 0..6)
+        prop::collection::vec((0..KINDS.len(), 0..STATUSES.len()), 0..6)
             .prop_map(|v| {
                 Checks(
                     v.into_iter()
                         .enumerate()
-                        .map(|(i, (t, s))| check("A-1", &format!("c{i}"), TIERS[t], STATUSES[s]))
+                        .map(|(i, (k, s))| check("A-1", &format!("c{i}"), KINDS[k], STATUSES[s]))
                         .collect(),
                 )
             })
@@ -95,9 +99,8 @@ fn tier_is_strongest_passing_check(checks: Checks, assumption: bool) {
         .0
         .iter()
         .filter(|c| c.status == "passed")
-        .map(|c| TIERS.iter().position(|t| *t == c.tier).unwrap())
-        .max()
-        .map(|i| TIERS[i].to_string());
+        .filter_map(|c| KIND_TIERS[KINDS.iter().position(|k| *k == c.kind).unwrap()])
+        .max();
     prop_assert_eq!(report.tier, expected);
 }
 
@@ -120,13 +123,20 @@ fn every_axiom_gets_the_right_status() {
     let cases = [
         ("assumption", vec![], Status::Assumed),
         ("assumption", vec![("example", "passed")], Status::Assumed),
+        ("assumption", vec![("trust", "trusted")], Status::Assumed),
         ("invariant", vec![], Status::Unverified),
-        ("invariant", vec![("proof", "not_run")], Status::Unchecked),
+        ("invariant", vec![("verus", "not_run")], Status::Unchecked),
         (
             "invariant",
-            vec![("proof", "not_run"), ("example", "passed")],
-            Status::Holds,
+            vec![("verus", "not_run"), ("example", "passed")],
+            Status::Tested,
         ),
+        (
+            "invariant",
+            vec![("verus", "passed"), ("property", "passed")],
+            Status::Proven,
+        ),
+        ("invariant", vec![("verus", "passed")], Status::Proven),
     ];
     for (kind, checks, expected) in cases {
         let checks = Checks(
@@ -363,96 +373,6 @@ fn definition_hash_tracks_exactly_the_claim(why: String, text: String, reorder: 
     }
 }
 
-#[axiomata::example(CORE_8)]
-fn kani_results_go_to_the_matching_proof_only() {
-    let output = "\
-Checking harness proofs::balances...
-VERIFICATION:- SUCCESSFUL
-Checking harness proofs::overflows...
-some trace
-VERIFICATION:- FAILED
-Complete - 1 successfully verified harnesses, 1 failures, 2 total.";
-    let results = kani::parse(output);
-    assert_eq!(
-        results,
-        [
-            ("proofs::balances".to_string(), true),
-            ("proofs::overflows".to_string(), false)
-        ]
-    );
-
-    let proof = |name: &str| CheckRecord {
-        module: "ledger::proofs".into(),
-        ..check("A-1", name, "proof", "not_run")
-    };
-    let mut checks = vec![
-        proof("balances"),
-        proof("overflows"),
-        proof("unreported"),
-        CheckRecord {
-            module: "ledger::proofs".into(),
-            ..check("A-1", "balances", "property", "not_run")
-        },
-        CheckRecord {
-            module: "other::proofs".into(),
-            ..check("A-1", "balances", "proof", "not_run")
-        },
-    ];
-    kani::apply(&results, &mut checks);
-    let statuses: Vec<&str> = checks.iter().map(|c| c.status.as_str()).collect();
-    assert_eq!(
-        statuses,
-        ["passed", "failed", "not_run", "not_run", "passed"]
-    );
-}
-
-fn metadata(root: &Path) -> Metadata {
-    let package = |name: &str, dir: &str| MetaPackage {
-        id: format!("{name}-id"),
-        name: name.into(),
-        manifest_path: root.join(dir).join("Cargo.toml"),
-        targets: vec![MetaTarget {
-            name: name.into(),
-            kind: vec!["lib".into()],
-        }],
-    };
-    Metadata {
-        packages: vec![
-            package("alpha", "crates/alpha"),
-            package("beta", "crates/beta"),
-        ],
-        workspace_members: vec!["alpha-id".into(), "beta-id".into()],
-        workspace_root: root.to_path_buf(),
-    }
-}
-
-#[axiomata::example(CORE_9)]
-fn scope_follows_where_it_is_run() {
-    let root = PathBuf::from("/w");
-    let names = |s: &crate::workspace::Scope| -> Vec<String> {
-        s.packages.iter().map(|p| p.name.clone()).collect()
-    };
-
-    let s = scope_from(metadata(&root), &root.join("crates/beta/src"), &[], false).unwrap();
-    assert!(!s.workspace);
-    assert_eq!(names(&s), ["beta"]);
-    assert_eq!(s.root, root.join("crates/beta"));
-
-    let s = scope_from(metadata(&root), &root, &[], false).unwrap();
-    assert!(s.workspace);
-    assert_eq!(names(&s), ["alpha", "beta"]);
-    assert_eq!(s.root, root);
-
-    let s = scope_from(metadata(&root), &root, &["beta".into()], false).unwrap();
-    assert_eq!(names(&s), ["beta"]);
-
-    let s = scope_from(metadata(&root), &root.join("crates/alpha"), &[], true).unwrap();
-    assert!(s.workspace);
-    assert_eq!(names(&s), ["alpha", "beta"]);
-
-    assert!(scope_from(metadata(&root), &root, &["gamma".into()], false).is_err());
-}
-
 #[axiomata::example(CORE_10)]
 fn duplicate_ids_are_fatal_and_name_both_places() {
     let first = def("A-1", "invariant", &[]);
@@ -538,4 +458,22 @@ fn locks_from_before_0_0_2_still_verify() {
             .violations
             .is_empty()
     );
+}
+
+#[axiomata::example(CORE_13)]
+fn only_proposed_agent_axioms_need_review() {
+    for origin in ["human", "agent"] {
+        for state in ["proposed", "accepted", "locked", "retired"] {
+            let a = AxiomDef {
+                origin: origin.into(),
+                state: state.into(),
+                ..def("A-1", "invariant", &[])
+            };
+            assert_eq!(
+                a.needs_review(),
+                origin == "agent" && state == "proposed",
+                "{origin} / {state}"
+            );
+        }
+    }
 }

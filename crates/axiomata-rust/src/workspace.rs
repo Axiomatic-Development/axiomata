@@ -1,4 +1,4 @@
-//! Which packages a run covers, from `cargo metadata`.
+//! Which packages a run covers, from `cargo metadata` (CORE-9).
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};

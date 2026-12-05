@@ -5,27 +5,44 @@
 definition = "cda8fff60725c31f"
 
 [axioms.LEDGER-1.checks]
-"ledger::checks::constructed_transactions_balance" = "32bd73593be59da0:6555a05faebb2e3d"
-"ledger::checks::unbalanced_transaction_is_rejected" = "5d747e917c42c985:6555a05faebb2e3d"
-"ledger::proofs::two_entry_transactions_balance" = "d0950fd8c8b757ef:e3b0c44298fc1c14"
+"ledger::ledger::Transaction::new" = "ee5c7f4adfa27b04:"
+"ledger::ledger::lemma_transaction_balances" = "960a7c1dac3abe75:"
 
 [axioms.LEDGER-2]
 definition = "89da5cf029403868"
 
 [axioms.LEDGER-2.checks]
-"ledger::checks::trial_balance_is_zero" = "811cf6aed95492b3:6555a05faebb2e3d"
+"ledger::ledger::Ledger::trial_balance" = "94409c3f3b7a15fa:"
+"ledger::ledger::lemma_trial_balance_zero" = "29e2bbc8e4c9188f:"
 
 [axioms.LEDGER-3]
 definition = "9271605c024aa7bc"
 
 [axioms.LEDGER-3.checks]
-"ledger::checks::posting_is_append_only" = "ada4b5b3ed6d4dfe:2cead276214f914d"
+"ledger::ledger::Ledger::post" = "39efbe3db8877ca0:"
 
 [axioms.LEDGER-4]
 definition = "2f6e479ea9614efe"
 
 [axioms.LEDGER-4.checks]
-"ledger::checks::posting_changes_balance_by_net" = "edc4c7ef685496ad:2cead276214f914d"
+"ledger::ledger::Ledger::balance" = "9bd6d78955cfd537:"
+"ledger::ledger::Ledger::post" = "39efbe3db8877ca0:"
+"ledger::ledger::Transaction::net" = "2828896b489b7daa:"
+
+[axioms.LEDGER-5]
+definition = "43b6ff22427988b7"
+
+[axioms.LEDGER-5.checks]
+"ledger::ledger::Transaction::new" = "ee5c7f4adfa27b04:"
+"ledger::ledger::lemma_transaction_touches_two_accounts" = "83c68c11f65cbfb2:"
+
+[axioms.LEDGER-6]
+definition = "b380d38b5cb86766"
+
+[axioms.LEDGER-6.checks]
+"ledger::ledger::Ledger::post" = "39efbe3db8877ca0:"
+"ledger::ledger::Transaction::new" = "ee5c7f4adfa27b04:"
+"ledger::ledger::lemma_ledger_within_cap" = "1f2db1fcc3866dea:"
 
 [axioms.STACK-1]
 definition = "3e84b324ac3a8491"

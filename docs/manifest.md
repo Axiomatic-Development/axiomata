@@ -1,4 +1,4 @@
-# Manifest format, version 1
+# Manifest format, version 2
 
 `axiomata check` writes `.axiomata/manifest.json` at the root of what it checked (a package, or the workspace root). `axiomata check --json` prints the same document. Tools that show or act on axioms (the IDE, CI, agents) read this file and nothing else.
 
@@ -8,10 +8,10 @@ Fields may be added within a version. Removing or changing the meaning of a fiel
 
 | Field | Type | Meaning |
 |---|---|---|
-| `version` | number | Format version: `1`. |
+| `version` | number | Format version: `2`. Version 2 replaced the `example < property < proof` tiers with `tested < proven`, the `holds` status with `proven` and `tested`, and the check field `tier` with `kind`. |
 | `scope` | string | `"workspace"`, or the package name for a single-package run. |
 | `packages` | string[] | Packages the run covered. |
-| `summary` | object | Counts: `axioms`, `holds`, `failing`, `assumed`, `unchecked`, `unverified`, `retired`. |
+| `summary` | object | Counts: `axioms`, `proven`, `tested`, `failing`, `assumed`, `unchecked`, `unverified`, `retired`. |
 | `axioms` | Axiom[] | Every axiom, sorted by package, assumptions first, then ID. |
 | `lock` | object | `ok` (bool), `violations` (string[]), `notes` (string[]). |
 | `problems` | string[] | Anything else worth knowing. Those starting `duplicate axiom ID` fail the run. |
@@ -27,9 +27,11 @@ Declared by people (from the `axioms!` block):
 | `state` | string | `proposed`, `accepted`, `locked` or `retired`. |
 | `origin` | string | `human` or `agent`. |
 | `statement` | string | The prose statement (the doc comment). |
-| `formal` | string or null | Formal statement, for display. Not executed. |
+| `formal` | string or null | Formal statement, for display. The specs in `proven_by` are what is checked. |
 | `why` | string or null | Rationale. |
 | `depends` | string[] | IDs this axiom relies on. |
+| `proven_by` | string[] | Invariants: Verus items whose specs state it, as paths from the crate root. |
+| `trusts` | string[] | Assumptions: Verus items trusted without proof (`external_body`, `assume`, ...). |
 | `file`, `line` | string, number | Where it's declared. |
 | `module` | string | Module path of its `axioms!` block. |
 | `package` | string | Cargo package. |
@@ -38,8 +40,8 @@ Computed on every run:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `status` | string | `holds`, `failing`, `assumed`, `unchecked`, `unverified` or `retired`. |
-| `tier` | string or null | Strongest passing evidence: `example`, `property` or `proof`. |
+| `status` | string | `proven`, `tested`, `failing`, `assumed`, `unchecked`, `unverified` or `retired`. |
+| `tier` | string or null | Strongest passing evidence: `tested` (examples, properties) or `proven` (Verus). |
 | `checks` | Check[] | Its checks, strongest tier first. |
 | `at_risk_from` | string[] | Failing axioms reachable through `depends`. |
 | `dependents` | string[] | Axioms that depend on this one directly. |
@@ -50,11 +52,11 @@ Computed on every run:
 | Field | Type | Meaning |
 |---|---|---|
 | `axiom` | string | The axiom it supports. |
-| `check` | string | Function name. |
-| `module` | string | Module path; `module::check` identifies it. |
-| `tier` | string | `example`, `property` or `proof`. |
-| `status` | string | `passed`, `failed` or `not_run` (a proof Kani didn't run). |
-| `message` | string or null | Failure message, e.g. proptest's minimal failing input. |
+| `check` | string | Function name, or for Verus and trust checks the item's path from the crate root. |
+| `module` | string | Module path (the crate name, for Verus and trust checks); `module::check` identifies it. |
+| `kind` | string | `example`, `property`, `verus` (a spec Verus checks) or `trust` (an item an assumption trusts). |
+| `status` | string | `passed`, `failed`, `not_run` (Verus isn't installed) or `trusted`. |
+| `message` | string or null | Failure message, e.g. proptest's minimal failing input or Verus's errors. |
 | `file`, `line` | string, number | Where it's defined. |
-| `hash` | string | Hash of its meaning (see HASH-1), compared for locked axioms. |
-| `deps` | string | Hashes of what it uses, as `own-file:other-files`: what it reaches in its own file (HASH-2), then the test code it reaches in other files of its crate (HASH-3). Compared for locked axioms. |
+| `hash` | string | Hash of its meaning, compared for locked axioms: a test's code (HASH-1), a Verus item's spec and everything it reaches (VERUS-2), or a trusted item's whole code. |
+| `deps` | string | Test checks: hashes of what it uses, as `own-file:other-files`: what it reaches in its own file (HASH-2), then the test code it reaches in other files of its crate (HASH-3). Empty for Verus and trust checks. Compared for locked axioms. |
