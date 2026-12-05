@@ -61,7 +61,7 @@ axiomata::axioms! {
 
     /// Every transaction touches at least two distinct accounts.
     pub LEDGER_5: invariant {
-        state: accepted,
+        state: locked,
         origin: agent,
         proven_by: [
             crate::ledger::lemma_transaction_touches_two_accounts,
@@ -74,7 +74,7 @@ axiomata::axioms! {
     /// `Transaction::new` refuses a larger transaction, and `Ledger::post` refuses exactly the
     /// postings that would take the ledger past the cap.
     pub LEDGER_6: invariant {
-        state: accepted,
+        state: locked,
         origin: agent,
         depends: [STACK_2],
         proven_by: [

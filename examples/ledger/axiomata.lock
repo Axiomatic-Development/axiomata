@@ -29,6 +29,21 @@ definition = "2f6e479ea9614efe"
 "ledger::ledger::Ledger::post" = "39efbe3db8877ca0:"
 "ledger::ledger::Transaction::net" = "2828896b489b7daa:"
 
+[axioms.LEDGER-5]
+definition = "43b6ff22427988b7"
+
+[axioms.LEDGER-5.checks]
+"ledger::ledger::Transaction::new" = "ee5c7f4adfa27b04:"
+"ledger::ledger::lemma_transaction_touches_two_accounts" = "83c68c11f65cbfb2:"
+
+[axioms.LEDGER-6]
+definition = "b380d38b5cb86766"
+
+[axioms.LEDGER-6.checks]
+"ledger::ledger::Ledger::post" = "39efbe3db8877ca0:"
+"ledger::ledger::Transaction::new" = "ee5c7f4adfa27b04:"
+"ledger::ledger::lemma_ledger_within_cap" = "1f2db1fcc3866dea:"
+
 [axioms.STACK-1]
 definition = "3e84b324ac3a8491"
 
