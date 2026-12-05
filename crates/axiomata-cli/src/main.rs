@@ -3,10 +3,13 @@
 use axiomata_core::guard::{self, CheckOutcome, Decision};
 use axiomata_core::lock;
 use axiomata_core::model::{self, AxiomReport, Status};
+use axiomata_core::state::{self, Command as StateCommand};
 use axiomata_rust::collect::{self, Failure};
+use axiomata_rust::state_edit;
 use axiomata_rust::workspace::{self, Scope};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -19,6 +22,11 @@ Usage:
                              status, verify lockfiles.
   axiomata lock [options]    Run every check, then approve the current locked axioms by
                              writing each package's axiomata.lock. Commit them to make it count.
+  axiomata lock <ID>... [options]
+                             Mark these axioms locked, run every check, and approve only them:
+                             other lockfile entries stay as they were.
+  axiomata accept <ID>...    Mark proposed axioms accepted.
+  axiomata retire <ID>...    Mark axioms retired. Retiring a locked one needs `axiomata lock`.
 
   axiomata explain <ID>      Show an axiom in full, as of the last check.
   axiomata hook <event>      For Claude Code hooks: `pre-tool-use` or `stop`. Reads the
@@ -43,6 +51,8 @@ struct Options {
     json: bool,
     packages: Vec<String>,
     all: bool,
+    /// For `lock <ID>...`: the axioms to approve. Empty approves every locked axiom.
+    ids: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -54,6 +64,23 @@ fn main() -> ExitCode {
         }
         Some("hook") => return hook(args.get(1).map(String::as_str)),
         Some("explain") => return explain(args.get(1).map(String::as_str)),
+        Some(name @ ("accept" | "retire")) => {
+            let command = StateCommand::parse(name).expect("accept and retire are commands");
+            return match set_states(command, &args[1..]) {
+                Ok(changed) => {
+                    if command == StateCommand::Retire
+                        && changed.iter().any(|(_, from)| from == "locked")
+                    {
+                        println!("Retiring a locked axiom needs approval: run `axiomata lock`.");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("axiomata: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some("check") => Mode::Check,
         Some("lock") => Mode::Lock,
         Some("-h" | "--help" | "help") | None => {
@@ -70,6 +97,7 @@ fn main() -> ExitCode {
         json: false,
         packages: Vec::new(),
         all: false,
+        ids: Vec::new(),
     };
     let mut rest = args.iter().skip(1);
     while let Some(arg) = rest.next() {
@@ -84,11 +112,18 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
+            id if mode == Mode::Lock && !id.starts_with('-') => options.ids.push(id.to_string()),
             other => {
                 eprintln!("axiomata: unknown option `{other}`\n\n{USAGE}");
                 return ExitCode::from(2);
             }
         }
+    }
+    if !options.ids.is_empty()
+        && let Err(e) = set_states(StateCommand::Lock, &options.ids)
+    {
+        eprintln!("axiomata: {e}");
+        return ExitCode::FAILURE;
     }
     run(mode, &options)
 }
@@ -159,6 +194,9 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
             .collect()
     };
 
+    if mode == Mode::Lock && !options.ids.is_empty() {
+        return lock_named(&lockable, &reports, &options.ids);
+    }
     if mode == Mode::Lock {
         let mut built = Vec::new();
         for p in &lockable {
@@ -576,6 +614,20 @@ fn explain(id: Option<&str>) -> ExitCode {
         eprintln!("axiomata: explain needs an axiom ID, e.g. `axiomata explain LEDGER-1`");
         return ExitCode::from(2);
     };
+    match find_axiom(id) {
+        Some((axiom, path)) => {
+            print_explanation(&axiom, &path);
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("axiomata: no axiom {id} in any manifest here; run `axiomata check` first");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Axiom `id` as the nearest manifest records it, from here up, with the manifest's path.
+fn find_axiom(id: &str) -> Option<(serde_json::Value, PathBuf)> {
     let mut dir = std::env::current_dir().unwrap_or_default();
     loop {
         let path = dir.join(".axiomata").join("manifest.json");
@@ -585,14 +637,137 @@ fn explain(id: Option<&str>) -> ExitCode {
                 .as_array()
                 .and_then(|list| list.iter().find(|a| a["id"] == id))
         {
-            print_explanation(axiom, &path);
-            return ExitCode::SUCCESS;
+            return Some((axiom.clone(), path));
         }
         if !dir.pop() {
-            eprintln!("axiomata: no axiom {id} in any manifest here; run `axiomata check` first");
-            return ExitCode::FAILURE;
+            return None;
         }
     }
+}
+
+/// Moves each axiom in `ids` to the state `command` gives it (CORE-14), by editing its
+/// `axioms!` block (EDIT-1). Finds each one in the file the last check recorded for it, and
+/// checks every move before writing any. Returns the IDs it changed, with their previous state.
+fn set_states(command: StateCommand, ids: &[String]) -> Result<Vec<(String, String)>, String> {
+    if ids.is_empty() {
+        return Err(format!(
+            "{} needs axiom IDs, e.g. `axiomata {} LEDGER-1`",
+            command.name(),
+            command.name()
+        ));
+    }
+    let root = workspace::resolve(&[], true)?.workspace_root;
+    let mut by_file: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let (axiom, _) = find_axiom(id).ok_or_else(|| {
+            format!("no axiom {id} in any manifest here; run `axiomata check` first")
+        })?;
+        let file = root.join(axiom["file"].as_str().unwrap_or_default());
+        by_file.entry(file).or_default().push(id.clone());
+    }
+
+    let mut edits = Vec::new();
+    let mut changed = Vec::new();
+    let mut report = Vec::new();
+    for (file, axioms) in by_file {
+        let mut src = std::fs::read_to_string(&file)
+            .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+        let original = src.clone();
+        for id in axioms {
+            let from = state_edit::state_of(&src, &id)?;
+            let to = state::transition(command, &from)
+                .map_err(|why| format!("cannot {} {id}: {why}", command.name()))?;
+            let shown = file
+                .strip_prefix(&root)
+                .unwrap_or(&file)
+                .display()
+                .to_string();
+            if from == to {
+                report.push(format!("{id} is already {to}"));
+                continue;
+            }
+            src = state_edit::set_state(&src, &id, to)?;
+            report.push(format!("{id}: {from} → {to}  ({shown})"));
+            changed.push((id, from));
+        }
+        if src != original {
+            edits.push((file, src));
+        }
+    }
+    for (file, src) in edits {
+        std::fs::write(&file, src).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+    }
+    for line in report {
+        println!("{line}");
+    }
+    Ok(changed)
+}
+
+/// `axiomata lock <ID>...`: approves only the named axioms, in their packages' lockfiles,
+/// keeping every other entry (CORE-15). Writes nothing unless every package's update succeeds.
+fn lock_named(
+    lockable: &[&workspace::Package],
+    reports: &[AxiomReport],
+    ids: &[String],
+) -> ExitCode {
+    let ids: BTreeSet<String> = ids.iter().cloned().collect();
+    if let Some(missing) = ids
+        .iter()
+        .find(|id| !reports.iter().any(|r| &r.def.id == *id))
+    {
+        eprintln!("axiomata: not locking anything: {missing} is not among the axioms checked");
+        return ExitCode::FAILURE;
+    }
+    let mut built = Vec::new();
+    for p in lockable {
+        let package_reports: Vec<AxiomReport> = reports
+            .iter()
+            .filter(|r| r.def.package == p.name)
+            .cloned()
+            .collect();
+        let named: BTreeSet<String> = package_reports
+            .iter()
+            .map(|r| r.def.id.clone())
+            .filter(|id| ids.contains(id))
+            .collect();
+        if named.is_empty() {
+            continue;
+        }
+        let path = p.dir.join(lock::FILE);
+        let existing = match std::fs::read_to_string(&path) {
+            Ok(text) => match toml::from_str::<lock::Lockfile>(&text) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("axiomata: {} is unreadable: {e}", path.display());
+                    return ExitCode::from(2);
+                }
+            },
+            Err(_) => lock::Lockfile::default(),
+        };
+        match lock::update(&existing, &package_reports, &named) {
+            Ok(l) => built.push((path, l)),
+            Err(e) => {
+                eprintln!("axiomata: not locking anything: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    for (path, l) in &built {
+        if let Err(e) = std::fs::write(path, lock::to_toml(l)) {
+            eprintln!("axiomata: cannot write {}: {e}", path.display());
+            return ExitCode::from(2);
+        }
+    }
+    println!(
+        "Approved {} in {} lockfile(s); other entries are unchanged. Commit them to make the approval count.",
+        ids.iter().cloned().collect::<Vec<_>>().join(", "),
+        built.len()
+    );
+    ExitCode::SUCCESS
 }
 
 fn print_explanation(a: &serde_json::Value, manifest: &Path) {

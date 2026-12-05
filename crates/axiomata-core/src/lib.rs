@@ -8,6 +8,7 @@
 pub mod guard;
 pub mod lock;
 pub mod model;
+pub mod state;
 
 #[cfg(test)]
 mod checks;
@@ -15,6 +16,8 @@ mod checks;
 mod guard_checks;
 #[cfg(test)]
 mod lock_checks;
+#[cfg(test)]
+mod state_checks;
 
 axiomata::axioms! {
     /// Kani prints `Checking harness <path>...` before each harness, then
@@ -125,6 +128,26 @@ axiomata::axioms! {
         state: proposed,
         origin: agent,
         why: "`axiomata check` and `explain` flagged every agent-written axiom as needing review, including ones a person had already accepted or locked, so the flag no longer told anyone what was waiting on them.",
+    }
+
+    /// `axiomata accept` takes a proposed axiom to accepted, `axiomata lock <ID>` takes any
+    /// axiom that isn't retired to locked, and `axiomata retire` takes any axiom to retired. An
+    /// axiom already in the target state stays there. Nothing leaves `retired`, and accepting
+    /// never unlocks a locked axiom.
+    pub CORE_14: invariant {
+        state: proposed,
+        origin: agent,
+        why: "States were changed by editing source by hand. Commands make the common moves one step, and leave the moves that loosen a commitment (unlocking, un-retiring) to a deliberate edit.",
+    }
+
+    /// `axiomata lock <ID>...` approves only the named axioms: their lockfile entries are
+    /// written for their current state, and every other entry is kept as it was. It refuses,
+    /// writing nothing, if a named axiom is missing, not locked or failing.
+    pub CORE_15: invariant {
+        state: proposed,
+        origin: agent,
+        depends: [CORE_5, CORE_6],
+        why: "Locking one axiom must not quietly approve pending changes to others; each approval should cover what the person named.",
     }
 
     /// An agent's shell command that runs `axiomata lock` is denied, however it's invoked: by

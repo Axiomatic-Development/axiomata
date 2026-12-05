@@ -22,7 +22,7 @@ Axiom-driven development. You state what must be true of a project as **axioms**
 - **Specs** state an invariant formally, as Verus `requires`/`ensures` clauses and `spec fn`s. An invariant names them in `proven_by`. Specs can be written before the implementation: until it exists and verifies, the axiom fails.
 - **Tier** is *derived* from the strongest passing evidence: `tested` (example and property checks, which try some inputs) < `proven` (Verus, which covers all of them). It is never declared.
 - **Status** is *computed*: `proven`, `tested`, `FAILING`, `assumed`, `unchecked` (checks exist, none ran), `unverified` (no checks). An axiom that depends on a failing one is flagged *at risk*.
-- **State** is set by people: `proposed` → `accepted` → `locked` → `retired`. Locked axioms, their specs and their checks are hashed into `axiomata.lock`. Any change, removal or unlocking fails `axiomata check` until someone runs `axiomata lock` and commits the result.
+- **State** is set by people: `proposed` → `accepted` → `locked` → `retired`, with `axiomata accept`, `lock <ID>` and `retire`, or by editing the `state` field. Locked axioms, their specs and their checks are hashed into `axiomata.lock`. Any change, removal or unlocking fails `axiomata check` until someone runs `axiomata lock` and commits the result.
 - **Trusted escapes** (`#[verifier::external_body]`, `assume`, `admit`, `axiom fn`, `assume_specification`) make Verus accept code without proof. Each one must be named in the `trusts` list of a **locked** assumption, or every Verus check in its crate fails.
 
 ## Writing axioms
@@ -101,6 +101,9 @@ axiomata check -p ledger       # only the named member(s)
 cd examples/ledger && axiomata check   # in a package: just that package
 axiomata check -v              # also show formal statements and each check
 axiomata lock                  # approve the current locked axioms (writes axiomata.lock)
+axiomata lock LEDGER-6         # mark it locked and approve only it; other entries stay as they were
+axiomata accept LEDGER-5       # proposed → accepted
+axiomata retire LEDGER-5       # → retired (a locked one then needs `axiomata lock`)
 ```
 
 `check` exits 1 if an axiom is failing, a locked axiom changed without approval, or two axioms share an ID. Axiom IDs must be unique across the workspace. Each package keeps its own `axiomata.lock`. `--workspace` covers every member wherever it's run.

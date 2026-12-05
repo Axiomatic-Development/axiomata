@@ -5,11 +5,14 @@
 //! Its rules are stated as axioms below and checked with Axiomata itself.
 
 pub mod collect;
+pub mod state_edit;
 pub mod verus;
 pub mod workspace;
 
 #[cfg(test)]
 mod checks;
+#[cfg(test)]
+mod state_edit_checks;
 
 axiomata::axioms! {
     /// Run in a package's directory, a check covers only that package. Run at a workspace root
@@ -59,5 +62,15 @@ axiomata::axioms! {
         state: locked,
         origin: agent,
         why: "One escape can make Verus accept anything. Each must be a decision a person made, recorded as a locked assumption that trusts it.",
+    }
+
+    /// Setting an axiom's state changes only that axiom's `state` value, or adds a `state`
+    /// field as the first field of its block when it has none. Every other byte of the file is
+    /// kept. The axiom is found by its ID in the file the last check recorded for it, and
+    /// unless exactly one axiom there has that ID, nothing is changed.
+    pub EDIT_1: invariant {
+        state: proposed,
+        origin: agent,
+        why: "`axiomata accept`, `lock` and `retire` rewrite source a person wrote. They must not touch anything but the state, must not edit the wrong axiom, and should keep working after edits that move an axiom within its file.",
     }
 }
