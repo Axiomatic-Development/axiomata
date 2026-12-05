@@ -193,6 +193,7 @@ axiomata::axioms! {
     /// is warned. An unchanged tree or a passing check never blocks.
     pub GUARD_4: invariant {
         state: locked,
+        proven_by: [crate::guard::stop_verdict],
         why: "Work isn't done while an axiom fails. The second attempt is let through because some failures, such as an unapproved lock change, need a person and would otherwise loop forever.",
     }
 

@@ -5,6 +5,8 @@
 //! lockfile, but a script written to a file and then run is out of its sight. Lockfile
 //! changes still show in `git diff`.
 
+use vstd::prelude::*;
+
 const LOCK_FILE: &str = "axiomata.lock";
 const WRAPPERS: &[&str] = &[
     "sudo", "doas", "env", "command", "builtin", "exec", "time", "nohup", "nice", "xargs",
@@ -81,6 +83,8 @@ pub fn command(cmd: &str) -> Decision {
     }
 }
 
+verus! {
+
 /// The result of the `axiomata check` the stop hook ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckOutcome {
@@ -91,31 +95,83 @@ pub enum CheckOutcome {
     Broken(String),
 }
 
+/// What the stop hook does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopVerdict {
+    Allow,
+    /// Let the agent finish, and warn the user.
+    Warn,
+    /// Keep the agent working, with the report.
+    Block,
+}
+
+/// Whether an agent may finish (GUARD-4): blocked the first time it tries while the check
+/// fails on changes since the last check, let through with a warning the second time, and
+/// never blocked when nothing changed or the check passed.
+pub open spec fn may_stop(
+    changed: bool,
+    outcome: Option<&CheckOutcome>,
+    already_blocked: bool,
+) -> StopVerdict {
+    if !changed {
+        StopVerdict::Allow
+    } else {
+        match outcome {
+            None => StopVerdict::Allow,
+            Some(CheckOutcome::Passed) => StopVerdict::Allow,
+            Some(_) => if already_blocked {
+                StopVerdict::Warn
+            } else {
+                StopVerdict::Block
+            },
+        }
+    }
+}
+
+/// Whether an agent may finish, by [`may_stop`] (GUARD-4).
+pub fn stop_verdict(changed: bool, outcome: Option<&CheckOutcome>, already_blocked: bool) -> (r:
+    StopVerdict)
+    ensures
+        r == may_stop(changed, outcome, already_blocked),
+        r is Block ==> changed && !already_blocked,
+        !changed ==> r is Allow,
+        outcome matches Some(CheckOutcome::Passed) ==> r is Allow,
+{
+    if !changed {
+        return StopVerdict::Allow;
+    }
+    match outcome {
+        None | Some(CheckOutcome::Passed) => StopVerdict::Allow,
+        Some(_) => if already_blocked {
+            StopVerdict::Warn
+        } else {
+            StopVerdict::Block
+        },
+    }
+}
+
+}
+
 /// Whether an agent may finish. `changed`: the working tree differs from what was last
 /// checked. `already_blocked`: Claude Code is continuing because this hook blocked before.
+/// The verdict is [`stop_verdict`]'s; this adds the words.
 pub fn stop(changed: bool, outcome: Option<&CheckOutcome>, already_blocked: bool) -> Decision {
-    if !changed {
-        return Decision::Allow;
-    }
-    let Some(outcome) = outcome else {
-        return Decision::Allow;
-    };
     let problem = match outcome {
-        CheckOutcome::Passed => return Decision::Allow,
-        CheckOutcome::Failed(report) => format!(
+        Some(CheckOutcome::Failed(report)) => format!(
             "`axiomata check` fails. Fix the failing axioms, or tell the user why you can't. \
              Don't weaken an axiom or a check to make it pass.\n\n{report}"
         ),
-        CheckOutcome::Broken(output) => {
+        Some(CheckOutcome::Broken(output)) => {
             format!("`axiomata check` could not run. Fix that before finishing.\n\n{output}")
         }
+        _ => String::new(),
     };
-    if already_blocked {
-        Decision::Warn(format!(
+    match stop_verdict(changed, outcome, already_blocked) {
+        StopVerdict::Allow => Decision::Allow,
+        StopVerdict::Warn => Decision::Warn(format!(
             "Finished with `axiomata check` still failing.\n\n{problem}"
-        ))
-    } else {
-        Decision::Deny(problem)
+        )),
+        StopVerdict::Block => Decision::Deny(problem),
     }
 }
 
