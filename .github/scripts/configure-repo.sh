@@ -15,9 +15,9 @@ gh api -X PATCH "repos/$repo" --silent \
   -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY \
   -f merge_commit_title=PR_TITLE -f merge_commit_message=PR_BODY \
   -F has_wiki=false -F has_projects=false -F has_discussions=true \
-  -f description="Axiom-driven development: state what must be true as axioms in Rust, and check them with examples, properties and Kani proofs." \
+  -f description="Axiom-driven development: state what must be true as axioms in Rust, and prove them with Verus or check them with examples and properties." \
   -f default_branch=master
-gh repo edit "$repo" --add-topic rust,formal-verification,kani,property-based-testing,ai-agents,invariants,claude-code >/dev/null
+gh repo edit "$repo" --add-topic rust,formal-verification,verus,property-based-testing,ai-agents,invariants,claude-code --remove-topic kani >/dev/null
 
 echo "Labels"
 gh label create release --repo "$repo" --color 5319E7 --description "Release pull requests" --force

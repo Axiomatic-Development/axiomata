@@ -49,9 +49,6 @@
         "required_status_checks": [
           {
             "context": "Axioms, tests and lints"
-          },
-          {
-            "context": "Kani proofs"
           }
         ]
       }
