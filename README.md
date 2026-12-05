@@ -4,16 +4,26 @@
 [![Release](https://img.shields.io/github/v/release/Axiomatic-Development/axiomata?include_prereleases&sort=semver)](https://github.com/Axiomatic-Development/axiomata/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-Axiom-driven development. You state what must be true of a project as **axioms**, in code. Agents (and people) build towards them, and `axiomata` tells you which ones hold, by what evidence, and whether any locked axiom changed without approval.
+Axiom-driven development. You state what must be true of a project as **axioms**, in code, and the formal spec that says it precisely. Agents (and people) implement towards them, Verus proves the implementation meets each spec for every input, and `axiomata` tells you which axioms are proven, which are only tested, and whether any locked axiom or spec changed without approval.
+
+## How it fits together
+
+| Part | Crate | What it does |
+|---|---|---|
+| **Core** (language-neutral) | `axiomata-core` | The axiom model, how status follows from evidence, the lockfile recording a person's approval, and the guard deciding what an agent may do. |
+| **Rust adapter** | `axiomata`, `axiomata-macros`, `axiomata-hash`, `axiomata-rust` | How axioms and checks are written in Rust, found in a Cargo workspace, and hashed by meaning. |
+| **Verifier** | [Verus](https://github.com/verus-lang/verus) | Proves Rust code meets its specs, for all inputs, with the Z3 SMT solver. |
+| **CLI** | `axiomata-cli` | `axiomata check`, `lock`, `explain`, and the agent hooks. |
 
 ## Concepts
 
 - **Assumptions** are what you take as given about the world or the stack ("amounts are integer cents").
 - **Invariants** are what the system must guarantee ("every transaction balances").
-- **Checks** support axioms. Each one is tagged with a real path to an axiom's constant, so a tag naming a missing axiom fails to compile.
-- **Tier** is *derived* from the strongest passing check: `example` < `property` (proptest) < `proof` (Kani). It is never declared.
-- **Status** is *computed*: `holds`, `FAILING`, `assumed`, `unchecked` (checks exist, none ran), `unverified` (no checks). An axiom that depends on a failing one is flagged *at risk*.
-- **State** is set by people: `proposed` → `accepted` → `locked` → `retired`. Locked axioms and their checks are hashed into `axiomata.lock`. Any change, removal or unlocking fails `axiomata check` until someone runs `axiomata lock` and commits the result.
+- **Specs** state an invariant formally, as Verus `requires`/`ensures` clauses and `spec fn`s. An invariant names them in `proven_by`. Specs can be written before the implementation: until it exists and verifies, the axiom fails.
+- **Tier** is *derived* from the strongest passing evidence: `tested` (example and property checks, which try some inputs) < `proven` (Verus, which covers all of them). It is never declared.
+- **Status** is *computed*: `proven`, `tested`, `FAILING`, `assumed`, `unchecked` (checks exist, none ran), `unverified` (no checks). An axiom that depends on a failing one is flagged *at risk*.
+- **State** is set by people: `proposed` → `accepted` → `locked` → `retired`. Locked axioms, their specs and their checks are hashed into `axiomata.lock`. Any change, removal or unlocking fails `axiomata check` until someone runs `axiomata lock` and commits the result.
+- **Trusted escapes** (`#[verifier::external_body]`, `assume`, `admit`, `axiom fn`, `assume_specification`) make Verus accept code without proof. Each one must be named in the `trusts` list of a **locked** assumption, or every Verus check in its crate fails.
 
 ## Writing axioms
 
@@ -23,32 +33,54 @@ axiomata::axioms! {
     pub LEDGER_1: invariant {
         state: locked,
         depends: [STACK_2],
+        proven_by: [
+            crate::ledger::lemma_transaction_balances,
+            crate::ledger::Transaction::new,
+        ],
         formal: "∀ t ∈ Transactions : Σ debits(t) = Σ credits(t)",
         why: "An unbalanced transaction creates or destroys money.",
     }
 }
+```
 
-#[axiomata::property(LEDGER_1)]          // arguments come from their Arbitrary impls
-fn constructed_transactions_balance(entries: Vec<Entry>) {
-    if let Ok(t) = Transaction::new(entries) {
-        prop_assert_eq!(t.debits(), t.credits());
+The specs live with the code, inside `verus!`:
+
+```rust
+verus! {
+    pub open spec fn valid(es: Seq<Entry>) -> bool {
+        &&& es.len() > 0
+        &&& forall|i: int| 0 <= i < es.len() ==> #[trigger] es[i].amount > 0
+        &&& total(es, Side::Debit) == total(es, Side::Credit)
     }
+
+    impl Transaction {
+        pub fn new(entries: Vec<Entry>) -> (r: Result<Transaction, TransactionError>)
+            ensures
+                r is Ok <==> valid(entries@) && entries@.len() <= MAX_ENTRIES,
+                r matches Ok(t) ==> t@ == entries@,
+        { /* the implementation: free to change, checked by Verus */ }
+    }
+
+    /// LEDGER-1: every transaction balances.
+    pub proof fn lemma_transaction_balances(tracked t: &Transaction)
+        ensures valid(t@), total(t@, Side::Debit) == total(t@, Side::Credit),
+    { use_type_invariant(t); }
 }
-
-#[axiomata::example(LEDGER_1)]           // a plain test case
-fn unbalanced_transaction_is_rejected() { /* ... */ }
-
-#[axiomata::proof(LEDGER_1)]             // a Kani harness
-#[kani::unwind(4)]
-fn two_entry_transactions_balance() { /* ... */ }
 ```
 
-The doc comment is the statement and is required. The ID is the constant's name with `-` in place of `_` (`LEDGER-1`); pass `id: "..."` to keep an ID when renaming the constant. A crate that uses `#[proof]` needs this in its Cargo.toml:
+When an axiom is locked, its lock covers each named item's signature and contract, and everything those reach by name: spec functions, types, constants (VERUS-2). Function bodies and proofs aren't covered, so the implementation can change freely, but the claim can't.
 
-```toml
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+Checks written as tests are still available, for rules no verifier can state (STYLE-1 scans the workspace's comments) or code outside Verus's subset. They give the `tested` tier:
+
+```rust
+#[axiomata::property(GUARD_1)]          // arguments come from their Arbitrary impls
+fn every_way_of_running_lock_is_denied(prefix: Index, program: Index) { /* ... */ }
+
+#[axiomata::example(GUARD_4)]           // a plain test case
+fn stopping_follows_the_check() { /* ... */ }
 ```
+
+The doc comment is the statement and is required. The ID is the constant's name with `-` in place of `_` (`LEDGER-1`); pass `id: "..."` to keep an ID when renaming the constant. A crate with Verus specs depends on `vstd`, sets `[package.metadata.verus] verify = true`, and the `vstd` version pins the Verus release it needs (see `examples/ledger/Cargo.toml`).
 
 ## Running
 
@@ -58,6 +90,8 @@ Install a released version (each release is tagged, and its binaries are attache
 cargo install --locked --git https://github.com/Axiomatic-Development/axiomata --tag v0.0.1 axiomata-cli
 axiomata --version
 ```
+
+Install Verus to check specs: download the release matching the `vstd` version in `Cargo.toml` from [its releases](https://github.com/verus-lang/verus/releases), put its directory on `PATH`, and install the Rust toolchain it names (`rustup toolchain install 1.100.0 -c rustc-dev,llvm-tools` for 0.2026.11.29). Without Verus, specs show as not checked, and their axioms as `unchecked`.
 
 Then:
 
@@ -71,9 +105,7 @@ axiomata lock                  # approve the current locked axioms (writes axiom
 
 `check` exits 1 if an axiom is failing, a locked axiom changed without approval, or two axioms share an ID. Axiom IDs must be unique across the workspace. Each package keeps its own `axiomata.lock`. `--workspace` covers every member wherever it's run.
 
-`axiomata check` writes `.axiomata/manifest.json`: every axiom with its package, status, tier, checks, dependencies and dependents. Other tools (the future IDE) read this file.
-
-Proofs run only when [Kani](https://github.com/model-checking/kani) is installed (`cargo install --locked kani-verifier && cargo kani setup`). Otherwise they show as not run.
+`axiomata check` writes `.axiomata/manifest.json`: every axiom with its package, status, tier, checks, dependencies and dependents ([format](docs/manifest.md)). Other tools (the future IDE) read this file.
 
 ## Working with agents
 
@@ -81,6 +113,7 @@ The repository's `.claude/settings.json` wires Axiomata into Claude Code, and `C
 
 - **Before a tool runs** (`axiomata hook pre-tool-use`): agents can't run `axiomata lock`, write an `axiomata.lock`, or `cargo install` Axiomata (GUARD-1, 2, 5).
 - **Before an agent finishes** (`axiomata hook stop`): if the working tree changed since the last passing check, `axiomata check` runs. If it fails, the agent is sent back with the report. A second attempt is let through with a warning to you, since some failures need a person (GUARD-4).
+- **Specs and trust are locked**: an agent can rewrite an implementation and its proof, but changing a locked spec, or adding a trusted escape no locked assumption names, fails the check until you approve it.
 - `axiomata explain <ID>` shows one axiom in full; `axiomata check --json` prints the manifest ([format](docs/manifest.md)).
 
 The hooks run the **installed** `axiomata`, not the workspace build, so an agent can't weaken the guard by editing it. Install or update it yourself, from a release you've reviewed (see [Running](#running)).
@@ -99,12 +132,14 @@ These are axioms themselves (STYLE-1 and STYLE-2 in `crates/axiomata-self`), so 
 
 | Path | What |
 |---|---|
-| `crates/axiomata` | The library: axiom types, runtime for recording results |
-| `crates/axiomata-macros` | `axioms!`, `#[example]`, `#[property]`, `#[proof]` |
-| `crates/axiomata-hash` | Hashes checks by meaning, for the lockfile |
-| `crates/axiomata-cli` | The `axiomata` command and the library behind it, with its own axioms (CORE, GUARD, KANI) |
+| `crates/axiomata-core` | The language-neutral core: model, status rules, lockfile, guard, with its own axioms (CORE, GUARD) |
+| `crates/axiomata-rust` | The Rust adapter: Cargo scope, test checks, the Verus backend, with its own axioms (CORE-9, VERUS) |
+| `crates/axiomata` | The library Rust projects use: axiom types, runtime for recording test results |
+| `crates/axiomata-macros` | `axioms!`, `#[example]`, `#[property]` |
+| `crates/axiomata-hash` | Hashes code by meaning, for the lockfile |
+| `crates/axiomata-cli` | The `axiomata` command |
 | `crates/axiomata-self` | Axioms about this repository: style rules and check hashing |
-| `examples/ledger` | Worked example: a double-entry ledger |
+| `examples/ledger` | Worked example: a double-entry ledger, proven with Verus |
 
 ## Contributing
 

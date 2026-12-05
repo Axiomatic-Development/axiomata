@@ -3,13 +3,17 @@
 Build order follows the agreed path: **solo + steering → trust → team**. From phase 1 on,
 Axiomata is developed with Axiomata: every feature lands with the axioms it must satisfy.
 
+Axiomata's job is to be the layer where people lock in what must be true, agents can't move
+it, and a real verifier proves it. It doesn't build its own verifier: Verus proves Rust code
+for every input, and other languages get adapters onto their own verifiers.
+
 ## Phase 0: Foundations (done)
 
 - Axioms as code: `axioms!`, `#[example]`, `#[property]`, `#[proof]`
 - Derived tiers (example < property < proof), computed status, at-risk propagation
 - Lockfile guarding locked axioms and their checks
 - `.axiomata/manifest.json`
-- Worked example: double-entry ledger, LEDGER-1 holds by proof
+- Worked example: double-entry ledger
 
 ## Phase 1: Self-hosting
 
@@ -62,6 +66,32 @@ Still to do:
 - A SessionStart hook giving the agent the current axiom status up front.
 - Hooks for other agents than Claude Code, from the same decision functions.
 
+## Phase 2.5: Proven, not just tested
+
+Done:
+- **Split into core and adapter**: `axiomata-core` (model, status, lock, guard) knows nothing
+  about Cargo or Rust syntax; `axiomata-rust` turns a Cargo workspace into records.
+- **Verus backend**: invariants name Verus specs in `proven_by`; `axiomata check` runs
+  `cargo verus` and reads its JSON (VERUS-1, VERUS-4). Tiers are now `tested < proven`, and
+  statuses `proven` and `tested` replace `holds`.
+- **Locks cover specs, not implementations** (VERUS-2): a spec, and every spec function, type
+  and constant it reaches, is frozen; bodies and proofs stay free.
+- **Trusted escapes need a locked assumption** (VERUS-3): `external_body`, `assume`, `admit`,
+  `axiom fn` and `assume_specification` fail every Verus check in their crate otherwise.
+- **The ledger is proven**: LEDGER-1 to LEDGER-4 for every input. Porting it found a real
+  overflow (a balance summed in `i128` with no cap on entries), now LEDGER-6.
+- **Kani removed**: one formal backend. Kani contracts could return as another backend for
+  code outside Verus's subset.
+
+Still to do:
+- **A verified kernel**: prove Axiomata's own core rules (CORE-1 to CORE-4, CORE-6) with
+  Verus, so they're `proven` instead of `tested`.
+- **Failing without the verifier**: an option (for CI) that treats specs Verus didn't check as
+  failures, not `unchecked`.
+- **Verus version check**: compare the installed Verus with the `vstd` version a crate pins.
+- **Finer attribution**: a Verus error currently fails every spec in its crate (VERUS-1).
+  That's sound, but per-function attribution through the call graph would say more.
+
 ## Phase 3: Trust
 
 Evidence that checks really constrain the code, and that the code is all accounted for.
@@ -98,6 +128,6 @@ The IDE idea, starting read-only.
 
 ## Later
 
-- Other languages, via adapters that write the same manifest (TypeScript first).
-- Turning simple `formal` statements into property tests automatically.
-- A Lean backend for axioms beyond Kani's reach.
+- Other languages, via adapters onto their own verifiers that write the same manifest: C with
+  Frama-C or CBMC, C# with Dafny, C++ (bounded checking only, for now).
+- A Lean backend for axioms beyond Verus's reach.

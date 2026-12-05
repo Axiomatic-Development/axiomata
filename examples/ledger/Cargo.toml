@@ -1,6 +1,6 @@
 [package]
 name = "ledger"
-description = "Worked example: a double-entry ledger defined by axioms."
+description = "Worked example: a double-entry ledger defined by axioms and verified with Verus."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,10 @@ publish = false
 
 [dependencies]
 axiomata.workspace = true
+vstd.workspace = true
+
+[package.metadata.verus]
+verify = true
 
 [lints]
 workspace = true

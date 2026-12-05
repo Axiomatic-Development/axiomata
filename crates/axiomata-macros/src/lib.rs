@@ -20,6 +20,8 @@ struct AxiomDef {
     state: Option<Ident>,
     origin: Option<Ident>,
     depends: Vec<Path>,
+    proven_by: Vec<Path>,
+    trusts: Vec<Path>,
     formal: Option<LitStr>,
     why: Option<LitStr>,
 }
@@ -88,6 +90,8 @@ impl Parse for AxiomDef {
             state: None,
             origin: None,
             depends: Vec::new(),
+            proven_by: Vec::new(),
+            trusts: Vec::new(),
             formal: None,
             why: None,
         };
@@ -115,12 +119,24 @@ impl Parse for AxiomDef {
                     }
                     def.origin = Some(v);
                 }
-                "depends" => {
-                    let list;
-                    bracketed!(list in body);
-                    let paths: Punctuated<Path, Token![,]> =
-                        list.parse_terminated(Path::parse, Token![,])?;
-                    def.depends = paths.into_iter().collect();
+                "depends" => def.depends = paths(&body)?,
+                "proven_by" => {
+                    if def.kind != "invariant" {
+                        return Err(syn::Error::new_spanned(
+                            &key,
+                            "only an invariant is proven; an assumption lists what it trusts in `trusts`",
+                        ));
+                    }
+                    def.proven_by = paths(&body)?;
+                }
+                "trusts" => {
+                    if def.kind != "assumption" {
+                        return Err(syn::Error::new_spanned(
+                            &key,
+                            "only an assumption trusts items without proof; an invariant lists its proofs in `proven_by`",
+                        ));
+                    }
+                    def.trusts = paths(&body)?;
                 }
                 "formal" => def.formal = Some(body.parse()?),
                 "why" => def.why = Some(body.parse()?),
@@ -128,7 +144,7 @@ impl Parse for AxiomDef {
                     return Err(syn::Error::new_spanned(
                         &key,
                         format!(
-                            "unknown field `{other}`; expected id, state, origin, depends, formal or why"
+                            "unknown field `{other}`; expected id, state, origin, depends, proven_by, trusts, formal or why"
                         ),
                     ));
                 }
@@ -139,6 +155,19 @@ impl Parse for AxiomDef {
         }
         Ok(def)
     }
+}
+
+/// A bracketed, comma-separated list of paths.
+fn paths(input: ParseStream) -> syn::Result<Vec<Path>> {
+    let list;
+    bracketed!(list in input);
+    let paths: Punctuated<Path, Token![,]> = list.parse_terminated(Path::parse, Token![,])?;
+    Ok(paths.into_iter().collect())
+}
+
+/// A path as text without spaces: `crate::ledger::Transaction::new`.
+fn path_text(path: &Path) -> String {
+    quote!(#path).to_string().replace(' ', "")
 }
 
 /// `LEDGER_1` -> `LEDGER-1`.
@@ -183,6 +212,7 @@ fn capitalised(ident: &Ident) -> Ident {
 ///         state: locked,              // proposed (default) | accepted | locked | retired
 ///         origin: human,              // human (default) | agent
 ///         depends: [STACK_2],         // other axioms, by path; checked by the compiler
+///         proven_by: [crate::ledger::lemma_transaction_balances], // Verus items whose specs state it
 ///         formal: "∀ t : Σ debits(t) = Σ credits(t)",
 ///         why: "An unbalanced transaction creates or destroys money.",
 ///     }
@@ -191,6 +221,10 @@ fn capitalised(ident: &Ident) -> Ident {
 ///
 /// The ID is the constant's name with `_` replaced by `-` (`LEDGER-1`), unless
 /// `id: "..."` is given. Give `id` when renaming a constant, so the ID stays the same.
+///
+/// `proven_by` (invariants) and `trusts` (assumptions) name Verus items by their path from the
+/// crate root. Verus code is erased from ordinary builds, so these paths are checked by
+/// `axiomata check`, not by the compiler.
 #[proc_macro]
 pub fn axioms(input: TokenStream) -> TokenStream {
     let block = parse_macro_input!(input as AxiomBlock);
@@ -233,6 +267,8 @@ pub fn axioms(input: TokenStream) -> TokenStream {
             None => quote! { ::core::option::Option::None },
         };
         let depends = &def.depends;
+        let proven_by: Vec<String> = def.proven_by.iter().map(path_text).collect();
+        let trusts: Vec<String> = def.trusts.iter().map(path_text).collect();
         let span = name.span();
         let location = quote_spanned! {span=> file: ::core::file!(), line: ::core::line!(), };
         items.push(quote! {
@@ -246,6 +282,8 @@ pub fn axioms(input: TokenStream) -> TokenStream {
                 formal: #formal,
                 why: #why,
                 depends: &[#(&#depends),*],
+                proven_by: &[#(#proven_by),*],
+                trusts: &[#(#trusts),*],
                 #location
             };
         });
@@ -283,9 +321,9 @@ impl Parse for AxiomList {
     }
 }
 
-fn meta(item: &ItemFn, tier: &str) -> TokenStream2 {
+fn meta(item: &ItemFn, kind: &str) -> TokenStream2 {
     let name = item.sig.ident.to_string();
-    let tier = Ident::new(tier, Span::call_site());
+    let kind = Ident::new(kind, Span::call_site());
     let h = axiomata_hash::check_hash(item);
     let span = item.sig.ident.span();
     let location = quote_spanned! {span=> file: ::core::file!(), line: ::core::line!(), };
@@ -293,7 +331,7 @@ fn meta(item: &ItemFn, tier: &str) -> TokenStream2 {
         ::axiomata::__rt::CheckMeta {
             name: #name,
             module: ::core::module_path!(),
-            tier: ::axiomata::Tier::#tier,
+            kind: ::axiomata::CheckKind::#kind,
             hash: #h,
             #location
         }
@@ -413,51 +451,6 @@ pub fn property(attr: TokenStream, item: TokenStream) -> TokenStream {
                     ::core::panic!("{}", e);
                 }
             });
-        }
-    }
-    .into()
-}
-
-/// A Kani proof harness supporting one or more axioms. Under `cargo kani` it is a
-/// `#[kani::proof]`; under `cargo test` it only records that the proof exists.
-/// Other attributes (such as `#[kani::unwind(4)]`) are kept on the harness.
-///
-/// ```ignore
-/// #[axiomata::proof(LEDGER_1)]
-/// fn two_entry_transactions_balance() {
-///     let a: u64 = kani::any();
-///     // ...
-/// }
-/// ```
-///
-/// The crate needs `unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }`
-/// under `[lints.rust]` in its Cargo.toml.
-#[proc_macro_attribute]
-pub fn proof(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let AxiomList(axioms) = parse_macro_input!(attr as AxiomList);
-    let item = parse_macro_input!(item as ItemFn);
-    if let Some(err) = reject_args(&item, "proof") {
-        return err;
-    }
-    let meta = meta(&item, "Proof");
-    let ItemFn {
-        attrs,
-        vis,
-        sig,
-        block,
-    } = &item;
-    let stub = format_ident!("__axiomata_proof_{}", sig.ident);
-    quote! {
-        #[cfg(kani)]
-        #[kani::proof]
-        #(#attrs)*
-        #vis #sig #block
-
-        #[cfg(test)]
-        #[test]
-        #[doc(hidden)]
-        fn #stub() {
-            ::axiomata::__rt::declare_proof(&[#(&#axioms),*], #meta);
         }
     }
     .into()

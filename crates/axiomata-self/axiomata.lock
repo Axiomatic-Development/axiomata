@@ -5,17 +5,17 @@
 definition = "a43289a479168bce"
 
 [axioms.HASH-1.checks]
-"axiomata_self::checks::changes_in_meaning_change_the_hash" = "7a6c2b92729a1c9c:092ce45a60b4c740"
-"axiomata_self::checks::formatting_comments_and_trailing_commas_do_not_change_the_hash" = "99eded5423fa4ccb:092ce45a60b4c740"
+"axiomata_self::checks::changes_in_meaning_change_the_hash" = "7a6c2b92729a1c9c:092ce45a60b4c740:e3b0c44298fc1c14"
+"axiomata_self::checks::formatting_comments_and_trailing_commas_do_not_change_the_hash" = "99eded5423fa4ccb:092ce45a60b4c740:e3b0c44298fc1c14"
 
 [axioms.STYLE-1]
 definition = "9b7b8777e7d466ee"
 
 [axioms.STYLE-1.checks]
-"axiomata_self::checks::every_comment_uses_an_approved_keyword" = "2e604bbd6f615553:e3b0c44298fc1c14"
+"axiomata_self::checks::every_comment_uses_an_approved_keyword" = "2e604bbd6f615553:e3b0c44298fc1c14:e3b0c44298fc1c14"
 
 [axioms.STYLE-2]
 definition = "915747576fa9421e"
 
 [axioms.STYLE-2.checks]
-"axiomata_self::checks::code_is_rustfmt_formatted" = "adad3191f76e6de5:e3b0c44298fc1c14"
+"axiomata_self::checks::code_is_rustfmt_formatted" = "adad3191f76e6de5:e3b0c44298fc1c14:e3b0c44298fc1c14"

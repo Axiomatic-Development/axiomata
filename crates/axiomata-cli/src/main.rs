@@ -1,9 +1,10 @@
 //! `axiomata`: run every axiom's checks, report their status, guard locked axioms.
 
-use axiomata_cli::guard::{self, CheckOutcome, Decision};
-use axiomata_cli::model::{self, AxiomReport, CheckRecord, Status, crate_of};
-use axiomata_cli::workspace::{self, Scope};
-use axiomata_cli::{kani, lock};
+use axiomata_core::guard::{self, CheckOutcome, Decision};
+use axiomata_core::lock;
+use axiomata_core::model::{self, AxiomReport, Status};
+use axiomata_rust::collect::{self, Failure};
+use axiomata_rust::workspace::{self, Scope};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::io::{IsTerminal, Read};
@@ -11,10 +12,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
-axiomata: state what must be true, and check it.
+axiomata: state what must be true, and prove it.
 
 Usage:
-  axiomata check [options]   Run every check, report each axiom's status, verify lockfiles.
+  axiomata check [options]   Check every axiom (Verus specs and tests), report each one's
+                             status, verify lockfiles.
   axiomata lock [options]    Run every check, then approve the current locked axioms by
                              writing each package's axiomata.lock. Commit them to make it count.
 
@@ -26,6 +28,9 @@ Usage:
 
 Options:
   -v, --verbose          Also show formal statements and every check.
+
+Status: proven (Verus verified its specs), tested (only tests passed), FAILING, assumed,
+unchecked (checks exist but none ran), unverified (no checks).
       --json             Print the manifest instead of the report.
   -p, --package <name>   Check only this workspace member (repeatable).
       --workspace        Check every workspace member, wherever it's run.
@@ -110,59 +115,32 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    if !options.json {
-        eprintln!("{}", paint.dim("Running checks (cargo test)…"));
-    }
-    let mut cargo = Command::new("cargo");
-    cargo.args(["test", "--no-fail-fast"]);
-    for p in &scope.packages {
-        cargo.args(["-p", &p.name]);
-    }
-    let test = match cargo
-        .env("AXIOMATA_OUT", &out)
-        .current_dir(&scope.root)
-        .output()
-    {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("axiomata: could not run cargo: {e}");
+    let quiet = options.json;
+    let progress = |msg: &str| {
+        if !quiet {
+            eprintln!("{}", paint.dim(msg));
+        }
+    };
+    let collected = match collect::collect(&scope, &out, &progress) {
+        Ok(c) => c,
+        Err(Failure::Compile(stderr)) => {
+            eprintln!("{stderr}");
+            eprintln!("axiomata: the code does not compile, so no checks ran.");
+            return ExitCode::from(2);
+        }
+        Err(Failure::Other(e)) => {
+            eprintln!("axiomata: {e}");
             return ExitCode::from(2);
         }
     };
-    let stderr = String::from_utf8_lossy(&test.stderr);
-    if stderr.contains("could not compile") {
-        eprintln!("{stderr}");
-        eprintln!("axiomata: the code does not compile, so no checks ran.");
-        return ExitCode::from(2);
-    }
-
-    let mut run = match model::load(&out) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("axiomata: cannot read results: {e}");
-            return ExitCode::from(2);
-        }
-    };
+    let run = collected.run;
     if run.axioms.is_empty() {
         eprintln!("axiomata: no axioms found. Declare some with `axiomata::axioms! {{ ... }}`.");
         return ExitCode::from(2);
     }
-    for a in &mut run.axioms {
-        a.package = scope
-            .package_of_crate(crate_of(&a.module))
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "?".into());
-    }
-
-    let kani_note = run_proofs(&scope, &mut run.checks, &paint);
-    let source_problems =
-        model::fill_dependency_hashes(&mut run.checks, &scope.workspace_root, |krate| {
-            scope.roots_of(krate)
-        });
 
     let (reports, mut problems) = model::evaluate(&run);
-    problems.extend(source_problems);
-    if !test.status.success() && !run.checks.iter().any(|c| c.status == "failed") {
+    if collected.unattributed_test_failure {
         problems.push("cargo test reported failures in tests that support no axiom".into());
     }
 
@@ -239,7 +217,7 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
             &reports,
             &verdict,
             &problems,
-            kani_note,
+            &collected.notes,
             options.verbose,
             &paint,
         );
@@ -254,60 +232,6 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
     }
 }
 
-/// Runs Kani once for each package with proofs, if Kani is installed, and fills in results.
-/// Returns a note for the report when proofs could not run.
-fn run_proofs(scope: &Scope, checks: &mut [CheckRecord], paint: &Paint) -> Option<String> {
-    let proofs = checks.iter().filter(|c| c.tier == "proof").count();
-    if proofs == 0 {
-        return None;
-    }
-    let installed = Command::new("cargo")
-        .args(["kani", "--version"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !installed {
-        return Some(format!(
-            "Kani is not installed, so {proofs} proof check(s) did not run. \
-             Install: cargo install --locked kani-verifier && cargo kani setup"
-        ));
-    }
-    let mut notes = Vec::new();
-    for package in &scope.packages {
-        let in_package = |c: &CheckRecord| package.crates.iter().any(|k| k == crate_of(&c.module));
-        if !checks.iter().any(|c| c.tier == "proof" && in_package(c)) {
-            continue;
-        }
-        eprintln!(
-            "{}",
-            paint.dim(&format!("Running proofs in {} (cargo kani)…", package.name))
-        );
-        match Command::new("cargo")
-            .args(["kani", "-p", &package.name])
-            .current_dir(&scope.root)
-            .output()
-        {
-            Ok(out) => {
-                let results = kani::parse(&String::from_utf8_lossy(&out.stdout));
-                let mut mine: Vec<CheckRecord> =
-                    checks.iter().filter(|c| in_package(c)).cloned().collect();
-                kani::apply(&results, &mut mine);
-                for c in checks.iter_mut().filter(|c| in_package(c)) {
-                    if let Some(updated) = mine.iter().find(|m| m.path() == c.path()) {
-                        c.status = updated.status.clone();
-                        c.message = updated.message.clone();
-                    }
-                }
-            }
-            Err(e) => notes.push(format!(
-                "cargo kani failed to start for {}: {e}",
-                package.name
-            )),
-        }
-    }
-    (!notes.is_empty()).then(|| notes.join("\n"))
-}
-
 fn write_manifest(
     scope: &Scope,
     reports: &[AxiomReport],
@@ -316,12 +240,13 @@ fn write_manifest(
 ) -> serde_json::Value {
     let count = |s: Status| reports.iter().filter(|r| r.status == s).count();
     let manifest = json!({
-        "version": 1,
+        "version": 2,
         "scope": scope.label(),
         "packages": scope.packages.iter().map(|p| &p.name).collect::<Vec<_>>(),
         "summary": {
             "axioms": reports.len(),
-            "holds": count(Status::Holds),
+            "proven": count(Status::Proven),
+            "tested": count(Status::Tested),
             "failing": count(Status::Failing),
             "assumed": count(Status::Assumed),
             "unchecked": count(Status::Unchecked),
@@ -348,7 +273,7 @@ fn print_report(
     reports: &[AxiomReport],
     verdict: &lock::Verdict,
     problems: &[String],
-    kani_note: Option<String>,
+    notes: &[String],
     verbose: bool,
     paint: &Paint,
 ) {
@@ -366,18 +291,20 @@ fn print_report(
             }
         }
         let status = match r.status {
-            Status::Holds => paint.green(r.status.label()),
+            Status::Proven => paint.green(r.status.label()),
+            Status::Tested => paint.cyan(r.status.label()),
             Status::Failing => paint.red(r.status.label()),
             Status::Unverified | Status::Unchecked => paint.yellow(r.status.label()),
             _ => paint.dim(r.status.label()),
         };
         let mut extra = Vec::new();
-        if let Some(t) = &r.tier {
-            extra.push(format!("by {t}"));
-        }
         let not_run = r.checks.iter().filter(|c| c.status == "not_run").count();
         if not_run > 0 {
-            extra.push(format!("{not_run} proof not run"));
+            extra.push(format!("{not_run} spec(s) not checked"));
+        }
+        let trusted = r.checks.iter().filter(|c| c.kind == "trust").count();
+        if trusted > 0 {
+            extra.push(format!("trusts {trusted} item(s)"));
         }
         if r.def.origin == "agent" {
             extra.push("proposed by agent, needs review".into());
@@ -414,9 +341,10 @@ fn print_report(
                     match c.status.as_str() {
                         "passed" => paint.green("✓"),
                         "failed" => paint.red("✗"),
+                        "trusted" => paint.yellow("!"),
                         _ => paint.yellow("·"),
                     },
-                    c.tier,
+                    c.kind,
                     paint.dim(&c.path())
                 );
             }
@@ -465,14 +393,15 @@ fn print_report(
             println!("{} {p}", paint.yellow("problem:"));
         }
     }
-    if let Some(n) = kani_note {
-        println!("{}", paint.dim(&n));
+    for n in notes {
+        println!("{}", paint.dim(n));
     }
 
     let count = |s: Status| reports.iter().filter(|r| r.status == s).count();
     let mut parts = Vec::new();
     for (s, word) in [
-        (Status::Holds, "hold"),
+        (Status::Proven, "proven"),
+        (Status::Tested, "tested"),
         (Status::Failing, "failing"),
         (Status::Assumed, "assumed"),
         (Status::Unchecked, "unchecked"),
@@ -522,6 +451,9 @@ impl Paint {
     }
     fn yellow(&self, s: &str) -> String {
         self.wrap("33", s)
+    }
+    fn cyan(&self, s: &str) -> String {
+        self.wrap("36", s)
     }
 }
 
@@ -694,11 +626,7 @@ fn print_explanation(a: &serde_json::Value, manifest: &Path) {
     if let Some(w) = a["why"].as_str() {
         println!("Why:         {w}");
     }
-    let tier = a["tier"]
-        .as_str()
-        .map(|t| format!(" by {t}"))
-        .unwrap_or_default();
-    println!("Status:      {}{tier}", text("status"));
+    println!("Status:      {}", text("status"));
     println!("Depends on:  {}", list("depends"));
     println!("Depended on: {}", list("dependents"));
     if a["at_risk_from"].as_array().is_some_and(|v| !v.is_empty()) {
@@ -706,6 +634,12 @@ fn print_explanation(a: &serde_json::Value, manifest: &Path) {
     }
     if a["origin"] == "agent" {
         println!("Origin:      proposed by an agent; needs a person's review");
+    }
+    if a["proven_by"].as_array().is_some_and(|v| !v.is_empty()) {
+        println!("Proven by:   {}", list("proven_by"));
+    }
+    if a["trusts"].as_array().is_some_and(|v| !v.is_empty()) {
+        println!("Trusts:      {}", list("trusts"));
     }
     println!("Declared:    {}:{}", text("file"), a["line"]);
     println!("\nChecks:");
@@ -718,7 +652,7 @@ fn print_explanation(a: &serde_json::Value, manifest: &Path) {
         println!(
             "  {:8} {:8} {}::{}  ({}:{})",
             s("status"),
-            s("tier"),
+            s("kind"),
             s("module"),
             s("check"),
             s("file"),

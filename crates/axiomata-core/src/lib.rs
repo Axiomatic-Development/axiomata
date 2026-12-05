@@ -1,12 +1,13 @@
-//! The library behind the `axiomata` command: loading a run's results, working out status,
-//! the lockfile, Kani results and workspace scope. Its rules are stated as axioms below and
-//! checked with Axiomata itself.
+//! The language-neutral core of Axiomata: the axiom model, how status and tier follow from
+//! evidence, the lockfile that records a person's approval, and the guard's decisions about
+//! what an agent may do. Nothing here knows about Cargo, Rust syntax or any verifier; language
+//! adapters (such as `axiomata-rust`) turn a project into the records this crate judges.
+//!
+//! Its rules are stated as axioms below and checked with Axiomata itself.
 
 pub mod guard;
-pub mod kani;
 pub mod lock;
 pub mod model;
-pub mod workspace;
 
 #[cfg(test)]
 mod checks;
@@ -20,16 +21,17 @@ axiomata::axioms! {
     /// `VERIFICATION:- SUCCESSFUL` or `VERIFICATION:- FAILED` for it, where `<path>` is the
     /// harness's module path without the crate name.
     pub KANI_1: assumption {
-        state: locked,
-        why: "Proof results are read from Kani's text output. If the format changes, proofs would quietly show as not run.",
+        state: retired,
+        why: "Proof results were read from Kani's text output. Retired with Kani: Verus is the proof backend (VERUS-4).",
     }
 
-    /// An axiom's tier is the strongest tier among its passing checks
-    /// (example < property < proof). With no passing check it has no tier.
+    /// An axiom's tier is the strongest tier among its passing checks. Example and property
+    /// checks give `tested`, Verus checks give `proven`, and `tested < proven`. Trust checks
+    /// give none. With no passing check it has no tier.
     pub CORE_1: invariant {
         state: locked,
-        formal: "tier(a) = max { tier(c) | c ∈ checks(a), passed(c) }",
-        why: "Tiers are derived from evidence, never declared, so they can't overstate it.",
+        formal: "tier(a) = max { tier(kind(c)) | c ∈ checks(a), passed(c), kind(c) ≠ trust }",
+        why: "Tiers are derived from evidence, never declared, so they can't overstate it. Only a verifier gives `proven`: tests try some inputs, Verus covers all of them.",
     }
 
     /// An axiom that isn't retired is failing exactly when at least one of its checks failed,
@@ -40,9 +42,9 @@ axiomata::axioms! {
         why: "One failing check is enough to doubt an axiom; passing checks can't outvote it.",
     }
 
-    /// Without failing checks, an assumption is assumed, and an invariant holds if a check
-    /// passed, is unchecked if it has checks but none ran, and is unverified if it has none.
-    /// A retired axiom is retired.
+    /// Without failing checks, an assumption is assumed, and an invariant is proven if its tier
+    /// is `proven`, tested if its tier is `tested`, unchecked if it has checks but none ran, and
+    /// unverified if it has none. A retired axiom is retired.
     pub CORE_3: invariant {
         state: locked,
         depends: [CORE_2],
@@ -83,16 +85,8 @@ axiomata::axioms! {
     /// Kani's result for a harness is given to the proof check with that harness's path, and
     /// to no other check. Proofs Kani didn't report stay as they were.
     pub CORE_8: invariant {
-        state: locked,
-        depends: [KANI_1],
-        why: "A proof result credited to the wrong check would be false evidence.",
-    }
-
-    /// Run in a package's directory, a check covers only that package. Run at a workspace root
-    /// that isn't a package, it covers every member, or only those chosen with `-p`.
-    pub CORE_9: invariant {
-        state: locked,
-        why: "What a run covers must be predictable from where it's run.",
+        state: retired,
+        why: "A proof result credited to the wrong check would be false evidence. Retired with Kani; VERUS-1 states how Verus results are credited.",
     }
 
     /// Axiom IDs are unique across the packages checked: a second axiom with the same ID is
@@ -118,7 +112,7 @@ axiomata::axioms! {
     /// Checks locked before this coverage still verify, with a note that their lock doesn't
     /// cover other files yet.
     pub CORE_12: invariant {
-        state: proposed,
+        state: accepted,
         origin: agent,
         depends: [CORE_11],
         why: "Helpers and generators shared between check files could be weakened without tripping the lock, because CORE-11 only reads a check's own file.",

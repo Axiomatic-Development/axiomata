@@ -5,31 +5,24 @@
 //! - **assumptions**: what we take as given about the world or the stack;
 //! - **invariants**: what the system must guarantee.
 //!
-//! Checks are tagged with the axioms they support. The tag is a real path to
-//! the axiom's constant, so a check that names a missing axiom does not compile.
-//! The *tier* of an axiom (example, property, proof) is never declared: it is
-//! derived from the strongest kind of check that passes.
+//! An invariant is **proven** when Verus verifies the specs named in its `proven_by` list, for
+//! every input. Checks written with [`example`] and [`property`] are weaker evidence: an
+//! invariant backed only by them is **tested**. Each check's tag is a real path to the axiom's
+//! constant, so a check that names a missing axiom does not compile.
 //!
 //! ```ignore
 //! axiomata::axioms! {
 //!     /// Every transaction balances: total debits equal total credits.
 //!     LEDGER_1: invariant {
 //!         state: locked,
-//!         formal: "∀ t : Σ debits(t) = Σ credits(t)",
-//!     }
-//! }
-//!
-//! #[axiomata::property(LEDGER_1)]
-//! fn transactions_balance(entries: Vec<Entry>) {
-//!     if let Ok(t) = Transaction::new(entries) {
-//!         prop_assert_eq!(t.debits(), t.credits());
+//!         proven_by: [crate::ledger::lemma_transaction_balances, crate::ledger::Transaction::new],
 //!     }
 //! }
 //! ```
 //!
-//! Run `axiomata check` to execute every check and see the status of every axiom.
+//! Run `axiomata check` to verify every axiom and see its status.
 
-pub use axiomata_macros::{axioms, example, proof, property};
+pub use axiomata_macros::{axioms, example, property};
 pub use proptest;
 
 /// What kind of statement an axiom is.
@@ -62,15 +55,14 @@ pub enum Origin {
     Agent,
 }
 
-/// The kind of evidence a check provides. Ordered from weakest to strongest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Tier {
+/// A check written as a test. Both kinds are evidence of the `tested` tier; only Verus
+/// gives `proven`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckKind {
     /// A concrete case.
     Example,
     /// A property checked over many generated inputs.
     Property,
-    /// A machine-checked proof (Kani) over all inputs within its bounds.
-    Proof,
 }
 
 /// An axiom, as declared with [`axioms!`].
@@ -82,11 +74,17 @@ pub struct Axiom {
     pub origin: Origin,
     /// The prose statement, taken from the doc comment.
     pub statement: &'static str,
-    /// An optional formal statement, for display and precision. Not executed.
+    /// An optional formal statement, for display. The specs in `proven_by` are what Verus checks.
     pub formal: Option<&'static str>,
     /// Why the axiom exists.
     pub why: Option<&'static str>,
     pub depends: &'static [&'static Axiom],
+    /// Verus items (functions and lemmas) whose specs state this invariant, as paths from the
+    /// crate root (`crate::ledger::Transaction::new`).
+    pub proven_by: &'static [&'static str],
+    /// Verus items this assumption trusts without proof: functions with `external_body`,
+    /// `assume_specification`s, `axiom` lemmas, or items containing `assume` or `admit`.
+    pub trusts: &'static [&'static str],
     pub file: &'static str,
     pub line: u32,
 }
@@ -95,7 +93,7 @@ pub struct Axiom {
 pub mod __rt {
     //! Runtime support for the macros. Not a stable API.
 
-    use super::{Axiom, Kind, Origin, State, Tier};
+    use super::{Axiom, CheckKind, Kind, Origin, State};
     use serde_json::{Value, json};
     use std::panic::{self, AssertUnwindSafe};
     use std::path::PathBuf;
@@ -106,7 +104,7 @@ pub mod __rt {
     pub struct CheckMeta {
         pub name: &'static str,
         pub module: &'static str,
-        pub tier: Tier,
+        pub kind: CheckKind,
         pub file: &'static str,
         pub line: u32,
         /// Hash of the check's source tokens, so locked checks can't change silently.
@@ -162,11 +160,10 @@ pub mod __rt {
         }
     }
 
-    fn tier(t: Tier) -> &'static str {
-        match t {
-            Tier::Example => "example",
-            Tier::Property => "property",
-            Tier::Proof => "proof",
+    fn check_kind(k: CheckKind) -> &'static str {
+        match k {
+            CheckKind::Example => "example",
+            CheckKind::Property => "property",
         }
     }
 
@@ -184,6 +181,8 @@ pub mod __rt {
                     "formal": a.formal,
                     "why": a.why,
                     "depends": a.depends.iter().map(|d| d.id).collect::<Vec<_>>(),
+                    "proven_by": a.proven_by,
+                    "trusts": a.trusts,
                     "file": a.file,
                     "line": a.line,
                 })
@@ -204,7 +203,7 @@ pub mod __rt {
                     "axiom": a.id,
                     "check": meta.name,
                     "module": meta.module,
-                    "tier": tier(meta.tier),
+                    "kind": check_kind(meta.kind),
                     "status": status,
                     "message": message,
                     "file": meta.file,
@@ -230,11 +229,5 @@ pub mod __rt {
                 panic::resume_unwind(payload);
             }
         }
-    }
-
-    /// Records that a proof exists. Proofs run under Kani, not `cargo test`, so the
-    /// `axiomata` command fills in their result.
-    pub fn declare_proof(axioms: &[&Axiom], meta: CheckMeta) {
-        record(axioms, &meta, "not_run", None);
     }
 }

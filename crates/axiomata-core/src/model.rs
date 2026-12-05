@@ -16,6 +16,12 @@ pub struct AxiomDef {
     pub formal: Option<String>,
     pub why: Option<String>,
     pub depends: Vec<String>,
+    /// Verus items whose specs state this invariant, as paths from the crate root.
+    #[serde(default)]
+    pub proven_by: Vec<String>,
+    /// Verus items this assumption trusts without proof.
+    #[serde(default)]
+    pub trusts: Vec<String>,
     pub file: String,
     pub line: u32,
     /// Module path of the `axioms!` block, e.g. `ledger::axioms`.
@@ -38,16 +44,19 @@ pub struct CheckRecord {
     pub axiom: String,
     pub check: String,
     pub module: String,
-    pub tier: String,
-    /// passed | failed | not_run
+    /// example | property (tests), verus (a spec Verus checks), or trust (a trusted item an
+    /// assumption names).
+    pub kind: String,
+    /// passed | failed | not_run | trusted
     pub status: String,
     pub message: Option<String>,
     pub file: String,
     pub line: u32,
     pub hash: String,
-    /// What the check uses, as `own-file:other-files`: the hash of what it reaches in its own
-    /// file (CORE-11, HASH-2), then of the test code it reaches in other files of its crate
-    /// (CORE-12, HASH-3). Filled in by the command.
+    /// What a test check uses, as `own-file:other-files`: the hash of what it reaches in its
+    /// own file (CORE-11, HASH-2), then of the test code it reaches in other files of its crate
+    /// (CORE-12, HASH-3). Filled in by the command. Empty for Verus and trust checks, whose
+    /// hash already covers what they reach (VERUS-2).
     #[serde(default)]
     pub deps: String,
 }
@@ -59,50 +68,32 @@ impl CheckRecord {
     }
 }
 
-/// Fills in each check's dependency hashes from source, relative to `root`. `roots_of`
-/// gives the root files of a crate by name. Returns problems for checks whose source
-/// couldn't be read.
-pub fn fill_dependency_hashes(
-    checks: &mut [CheckRecord],
-    root: &Path,
-    roots_of: impl Fn(&str) -> Vec<axiomata_hash::CrateRoot>,
-) -> Vec<String> {
-    let read = |path: &Path| std::fs::read_to_string(path).ok();
-    let mut reach = axiomata_hash::Reach::new(&read);
-    let mut sources: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut problems = Vec::new();
-    for c in checks.iter_mut() {
-        let file = root.join(&c.file);
-        let src = sources
-            .entry(c.file.clone())
-            .or_insert_with(|| std::fs::read_to_string(&file).ok());
-        let own = match src.as_deref() {
-            Some(s) => axiomata_hash::dependency_hash(s, &c.check),
-            None => Err(format!("cannot read {}", c.file)),
-        };
-        let other = own
-            .as_ref()
-            .map_err(String::clone)
-            .and_then(|_| reach.other_files_hash(&roots_of(crate_of(&c.module)), &file, &c.check));
-        match (own, other) {
-            (Ok(own), Ok(other)) => c.deps = format!("{own}:{other}"),
-            (Err(e), _) | (_, Err(e)) => problems.push(format!("check {}: {e}", c.path())),
+/// How strong the evidence for an axiom is. Ordered from weakest to strongest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    /// Tests passed: examples or generated properties. Some inputs were tried.
+    Tested,
+    /// Verus verified the axiom's specs, for every input.
+    Proven,
+}
+
+impl Tier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tier::Tested => "tested",
+            Tier::Proven => "proven",
         }
     }
-    problems
 }
 
-/// The crate a module path belongs to: its first segment.
-pub fn crate_of(module: &str) -> &str {
-    module.split("::").next().unwrap_or(module)
-}
-
-pub fn tier_rank(tier: &str) -> u8 {
-    match tier {
-        "example" => 1,
-        "property" => 2,
-        "proof" => 3,
-        _ => 0,
+/// The tier a kind of check gives when it passes. Trust checks give none: trusting is not
+/// evidence.
+pub fn tier_of(kind: &str) -> Option<Tier> {
+    match kind {
+        "example" | "property" => Some(Tier::Tested),
+        "verus" => Some(Tier::Proven),
+        _ => None,
     }
 }
 
@@ -110,13 +101,15 @@ pub fn tier_rank(tier: &str) -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    /// An invariant with at least one passing check and none failing.
-    Holds,
+    /// An invariant whose Verus checks passed, with no failing check.
+    Proven,
+    /// An invariant with passing tests but no passing Verus check, and no failing check.
+    Tested,
     /// At least one check failed.
     Failing,
     /// An assumption with no failing checks.
     Assumed,
-    /// An invariant whose checks exist but none ran (e.g. only a proof, and Kani is not installed).
+    /// An invariant whose checks exist but none ran (e.g. only Verus checks, and Verus is not installed).
     Unchecked,
     /// An invariant with no checks at all.
     Unverified,
@@ -127,7 +120,8 @@ pub enum Status {
 impl Status {
     pub fn label(self) -> &'static str {
         match self {
-            Status::Holds => "holds",
+            Status::Proven => "proven",
+            Status::Tested => "tested",
             Status::Failing => "FAILING",
             Status::Assumed => "assumed",
             Status::Unchecked => "unchecked",
@@ -143,7 +137,7 @@ pub struct AxiomReport {
     pub def: AxiomDef,
     pub status: Status,
     /// Strongest tier among passing checks, if any.
-    pub tier: Option<String>,
+    pub tier: Option<Tier>,
     pub checks: Vec<CheckRecord>,
     /// Failing axioms this one depends on, directly or indirectly.
     pub at_risk_from: Vec<String>,
@@ -242,7 +236,7 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
             .push(c.clone());
     }
 
-    let mut own: BTreeMap<String, (Status, Option<String>)> = BTreeMap::new();
+    let mut own: BTreeMap<String, (Status, Option<Tier>)> = BTreeMap::new();
     for (id, def) in &defs {
         let checks = checks_by_axiom.get(id).map(Vec::as_slice).unwrap_or(&[]);
         own.insert(id.clone(), own_status(def, checks));
@@ -261,7 +255,7 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
     let mut reports: Vec<AxiomReport> = defs
         .values()
         .map(|def| {
-            let (status, tier) = own[&def.id].clone();
+            let (status, tier) = own[&def.id];
             let mut at_risk = BTreeSet::new();
             let mut seen = BTreeSet::new();
             let mut stack: Vec<String> = def.depends.clone();
@@ -280,8 +274,8 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
             }
             let mut checks = checks_by_axiom.get(&def.id).cloned().unwrap_or_default();
             checks.sort_by(|a, b| {
-                tier_rank(&b.tier)
-                    .cmp(&tier_rank(&a.tier))
+                tier_of(&b.kind)
+                    .cmp(&tier_of(&a.kind))
                     .then_with(|| a.check.cmp(&b.check))
             });
             AxiomReport {
@@ -318,26 +312,25 @@ pub fn sort_key(def: &AxiomDef) -> (String, bool, String, u64, String) {
     )
 }
 
-fn own_status(def: &AxiomDef, checks: &[CheckRecord]) -> (Status, Option<String>) {
+fn own_status(def: &AxiomDef, checks: &[CheckRecord]) -> (Status, Option<Tier>) {
     if def.state == "retired" {
         return (Status::Retired, None);
     }
     let tier = checks
         .iter()
         .filter(|c| c.status == "passed")
-        .max_by_key(|c| tier_rank(&c.tier))
-        .map(|c| c.tier.clone());
+        .filter_map(|c| tier_of(&c.kind))
+        .max();
     if checks.iter().any(|c| c.status == "failed") {
         return (Status::Failing, tier);
     }
     if def.kind == "assumption" {
         return (Status::Assumed, tier);
     }
-    if tier.is_some() {
-        (Status::Holds, tier)
-    } else if !checks.is_empty() {
-        (Status::Unchecked, None)
-    } else {
-        (Status::Unverified, None)
+    match tier {
+        Some(Tier::Proven) => (Status::Proven, tier),
+        Some(Tier::Tested) => (Status::Tested, tier),
+        None if checks.iter().any(|c| tier_of(&c.kind).is_some()) => (Status::Unchecked, None),
+        None => (Status::Unverified, None),
     }
 }

@@ -54,7 +54,7 @@ axiomata::axioms! {
     /// other crates. Changing code it doesn't reach, a doc comment, a comment or formatting
     /// leaves the hash unchanged.
     pub HASH_3: invariant {
-        state: proposed,
+        state: accepted,
         origin: agent,
         depends: [HASH_2],
         formal: "other(c) = { i ∈ reach⁺(c) \\ own(c) | test(i) }, where reach⁺ stops at ¬test(i)",
