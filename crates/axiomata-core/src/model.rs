@@ -3,7 +3,7 @@
 use crate::state::{Origin, State, review_pending};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use vstd::prelude::*;
 
@@ -544,26 +544,30 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
         }
     }
 
+    let ids: Vec<&String> = defs.keys().collect();
+    let index: BTreeMap<&String, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let graph: Vec<Vec<usize>> = defs
+        .values()
+        .map(|def| {
+            def.depends
+                .iter()
+                .filter_map(|d| index.get(d).copied())
+                .collect()
+        })
+        .collect();
+    let failing: Vec<bool> = defs.keys().map(|id| own[id].0 == Status::Failing).collect();
+
     let mut reports: Vec<AxiomReport> = defs
         .values()
         .map(|def| {
             let (status, tier) = own[&def.id];
-            let mut at_risk = BTreeSet::new();
-            let mut seen = BTreeSet::new();
-            let mut stack: Vec<String> = def.depends.clone();
-            while let Some(d) = stack.pop() {
-                if !seen.insert(d.clone()) {
-                    continue;
-                }
-                if let Some((s, _)) = own.get(&d)
-                    && *s == Status::Failing
-                {
-                    at_risk.insert(d.clone());
-                }
-                if let Some(dd) = defs.get(&d) {
-                    stack.extend(dd.depends.iter().cloned());
-                }
-            }
+            let risk = crate::risk::at_risk(&graph, &failing, index[&def.id]);
+            let at_risk: Vec<String> = ids
+                .iter()
+                .zip(risk)
+                .filter(|(_, r)| *r)
+                .map(|(id, _)| (*id).clone())
+                .collect();
             let mut checks = checks_by_axiom.get(&def.id).cloned().unwrap_or_default();
             checks.sort_by(|a, b| {
                 tier_of(&b.kind)
@@ -575,7 +579,7 @@ pub fn evaluate(run: &Run) -> (Vec<AxiomReport>, Vec<String>) {
                 status,
                 tier,
                 checks,
-                at_risk_from: at_risk.into_iter().collect(),
+                at_risk_from: at_risk,
                 dependents: dependents.get(&def.id).cloned().unwrap_or_default(),
                 definition_hash: definition_hash(def),
             }

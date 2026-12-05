@@ -8,6 +8,7 @@
 pub mod guard;
 pub mod lock;
 pub mod model;
+pub mod risk;
 pub mod state;
 
 #[cfg(test)]
@@ -60,6 +61,7 @@ axiomata::axioms! {
     /// An axiom is at risk from exactly the failing axioms reachable through its dependencies.
     pub CORE_4: invariant {
         state: locked,
+        proven_by: [crate::risk::at_risk],
         depends: [CORE_2],
         formal: "at_risk(a) = { b ∈ deps⁺(a) | status(b) = failing }",
         why: "A broken foundation should be visible on everything built on it.",
