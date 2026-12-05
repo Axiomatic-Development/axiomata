@@ -61,7 +61,12 @@ axiomata::axioms! {
 
     /// Every transaction touches at least two distinct accounts.
     pub LEDGER_5: invariant {
+        state: accepted,
         origin: agent,
+        proven_by: [
+            crate::ledger::lemma_transaction_touches_two_accounts,
+            crate::ledger::Transaction::new,
+        ],
         why: "Proposed while writing Transaction::new: moving money within one account is probably a mistake. Not enforced yet; needs a decision.",
     }
 
@@ -72,7 +77,11 @@ axiomata::axioms! {
         state: accepted,
         origin: agent,
         depends: [STACK_2],
-        proven_by: [crate::ledger::Transaction::new, crate::ledger::Ledger::post],
+        proven_by: [
+            crate::ledger::Transaction::new,
+            crate::ledger::Ledger::post,
+            crate::ledger::lemma_ledger_within_cap,
+        ],
         formal: "|t| ≤ 2^62 ∧ (post(L, t) fails ⇔ count(L) + |t| > 2^62)",
         why: "Found by Verus while porting the ledger: with no cap, a balance summed in i128 could overflow (2^64 entries of up to 2^64 each). The cap keeps every total in u128 and every balance in i128.",
     }

@@ -46,12 +46,20 @@ pub open spec fn valid(es: Seq<Entry>) -> bool {
     &&& total(es, Side::Debit) == total(es, Side::Credit)
 }
 
+/// Whether entries touch at least two distinct accounts (LEDGER-5).
+pub open spec fn touches_two_accounts(es: Seq<Entry>) -> bool {
+    exists|i: int, j: int|
+        #![trigger es[i], es[j]]
+        0 <= i < es.len() && 0 <= j < es.len() && es[i].account != es[j].account
+}
+
 /// Why entries don't make a transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransactionError {
     Empty,
     TooLarge,
     ZeroAmount,
+    SingleAccount,
     Unbalanced { debits: u128, credits: u128 },
 }
 
@@ -73,12 +81,14 @@ impl Transaction {
     #[verifier::type_invariant]
     spec fn inv(self) -> bool {
         &&& valid(self.entries@)
+        &&& touches_two_accounts(self.entries@)
         &&& self.entries.len() <= MAX_ENTRIES
     }
 
     pub fn new(entries: Vec<Entry>) -> (r: Result<Transaction, TransactionError>)
         ensures
-            r is Ok <==> valid(entries@) && entries@.len() <= MAX_ENTRIES,
+            r is Ok <==> valid(entries@) && touches_two_accounts(entries@) && entries@.len()
+                <= MAX_ENTRIES,
             r matches Ok(t) ==> t@ == entries@,
     {
         if entries.is_empty() {
@@ -98,6 +108,28 @@ impl Transaction {
             }
             i += 1;
         }
+        let first = entries[0].account.0;
+        let mut k: usize = 1;
+        while k < entries.len() && entries[k].account.0 == first
+            invariant
+                1 <= k <= entries.len(),
+                first == entries@[0].account.0,
+                forall|j: int| 0 <= j < k ==> #[trigger] entries@[j].account == entries@[0].account,
+            decreases entries.len() - k,
+        {
+            k += 1;
+        }
+        if k == entries.len() {
+            assert(!touches_two_accounts(entries@)) by {
+                assert forall|a: int, b: int| 0 <= a < entries@.len() && 0 <= b < entries@.len()
+                    implies #[trigger] entries@[a].account == #[trigger] entries@[b].account by {
+                    assert(entries@[a].account == entries@[0].account);
+                    assert(entries@[b].account == entries@[0].account);
+                }
+            }
+            return Err(TransactionError::SingleAccount);
+        }
+        assert(entries@[k as int].account != entries@[0].account);
         let debits = total_of(&entries, Side::Debit);
         let credits = total_of(&entries, Side::Credit);
         if debits != credits {
@@ -426,6 +458,23 @@ impl Ledger {
     }
 }
 
+
+/// LEDGER-5: every transaction touches at least two distinct accounts.
+pub proof fn lemma_transaction_touches_two_accounts(tracked t: &Transaction)
+    ensures
+        touches_two_accounts(t@),
+{
+    use_type_invariant(t);
+}
+
+/// LEDGER-6: a ledger holds at most [`MAX_ENTRIES`] entries in total.
+pub proof fn lemma_ledger_within_cap(l: &Ledger)
+    requires
+        l.wf(),
+    ensures
+        count(l@) <= MAX_ENTRIES,
+{
+}
 
 /// LEDGER-2: the trial balance of every ledger is zero.
 pub proof fn lemma_trial_balance_zero(l: &Ledger)
