@@ -7,6 +7,27 @@ Axiomata's job is to be the layer where people lock in what must be true, agents
 it, and a real verifier proves it. It doesn't build its own verifier: Verus proves Rust code
 for every input, and other languages get adapters onto their own verifiers.
 
+## Next up
+
+The order work is planned in, across the phases below, and why.
+
+1. **Command-level checks** (Phase 1). CI and releases gate on `axiomata check`'s exit code,
+   and CORE-16 proves the decision, but nothing checked that the binary acts on it. Checks
+   that run the built binary on small fixture workspaces close that gap.
+2. **SessionStart hook** (Phase 2). Give an agent the current axiom status up front (what's
+   failing, unchecked or waiting for review) instead of leaving it to ask.
+3. **Prove CORE-5 and CORE-7** (Phase 2.5). The last core rules that are only tested. CORE-5
+   goes through TOML and CORE-7 through SHA-256, so the proof covers a model of each and the
+   rest stays tested.
+4. **`axiomata diff <base>..<head>`** (Phase 3), then **a GitHub Action with pull request
+   summaries by axiom** (Phase 5) built on it.
+5. **Mutation testing** (Phase 3): axioms whose checks don't catch a mutated implementation
+   are *weak*.
+6. **Guard limits** (Phase 2): a script written to a file and then run, or a lockfile written
+   from `python -c`, is out of the guard's sight.
+
+Smaller items: a Verus version check (below), per-function attribution of Verus errors.
+
 ## Phase 0: Foundations (done)
 
 - Axioms as code: `axioms!`, `#[example]`, `#[property]`, `#[proof]`
@@ -92,6 +113,10 @@ Done:
 
 Still to do:
 - **Verus version check**: compare the installed Verus with the `vstd` version a crate pins.
+  Matching dates in their version names (`0.2026.11.29.<commit>` and `0.0.0-2026-11-29-<time>`)
+  was tried and dropped: it rests on Verus's naming, which Axiomata would have to assume. An
+  exact release pinned in the workspace (`[workspace.metadata.verus]`, also read by CI) avoids
+  that.
 - **Prove the rest of the core**: CORE-5 (a fresh lock verifies) and CORE-7 (what a definition
   hash depends on) are still only tested.
 - **Finer attribution**: a Verus error currently fails every spec in its crate (VERUS-1).
