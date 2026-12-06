@@ -9,12 +9,15 @@ Fields may be added within a version. Removing or changing the meaning of a fiel
 | Field | Type | Meaning |
 |---|---|---|
 | `version` | number | Format version: `2`. Version 2 replaced the `example < property < proof` tiers with `tested < proven`, the `holds` status with `proven` and `tested`, and the check field `tier` with `kind`. |
+| `passed` | bool | Whether the run passed, as its exit code says (CORE-16). |
+| `require_verifier` | bool | Whether the run was made with `--require-verifier`, so a spec that wasn't checked fails it. |
 | `scope` | string | `"workspace"`, or the package name for a single-package run. |
 | `packages` | string[] | Packages the run covered. |
 | `summary` | object | Counts: `axioms`, `proven`, `tested`, `failing`, `assumed`, `unchecked`, `unverified`, `retired`. |
 | `axioms` | Axiom[] | Every axiom, sorted by package, assumptions first, then ID. |
 | `lock` | object | `ok` (bool), `violations` (string[]), `notes` (string[]). |
 | `problems` | string[] | Anything else worth knowing. Those starting `duplicate axiom ID` fail the run. |
+| `specs_not_checked` | string[] | Paths (`module::check`) of the Verus checks of axioms that aren't retired that weren't run. With `require_verifier`, any of them fails the run. |
 
 ## Axiom
 

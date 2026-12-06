@@ -42,7 +42,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace
       - name: Axioms
-        run: cargo run -q -p axiomata-cli -- check -v
+        run: cargo run -q -p axiomata-cli -- check -v --require-verifier
       - name: Upload the manifest
         if: always()
         uses: actions/upload-artifact@v7

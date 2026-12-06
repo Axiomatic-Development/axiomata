@@ -91,7 +91,7 @@ cargo install --locked --git https://github.com/Axiomatic-Development/axiomata -
 axiomata --version
 ```
 
-Install Verus to check specs: download the release matching the `vstd` version in `Cargo.toml` from [its releases](https://github.com/verus-lang/verus/releases), put its directory on `PATH`, and install the Rust toolchain it names (`rustup toolchain install 1.100.0 -c rustc-dev,llvm-tools` for 0.2026.11.29). Without Verus, specs show as not checked, and their axioms as `unchecked`.
+Install Verus to check specs: download the release matching the `vstd` version in `Cargo.toml` from [its releases](https://github.com/verus-lang/verus/releases), put its directory on `PATH`, and install the Rust toolchain it names (`rustup toolchain install 1.100.0 -c rustc-dev,llvm-tools` for 0.2026.11.29). Without Verus, specs show as not checked, and their axioms as `unchecked`. In CI, run `axiomata check --require-verifier` so that a spec that wasn't checked fails the run.
 
 Then:
 

@@ -3,6 +3,7 @@
 use axiomata_core::guard::{self, CheckOutcome, Decision};
 use axiomata_core::lock;
 use axiomata_core::model::{self, AxiomReport, Status};
+use axiomata_core::run::{self as run_rules, RunFacts};
 use axiomata_core::state::{self, Command as StateCommand};
 use axiomata_rust::collect::{self, Failure};
 use axiomata_rust::state_edit;
@@ -36,12 +37,14 @@ Usage:
 
 Options:
   -v, --verbose          Also show formal statements and every check.
-
-Status: proven (Verus verified its specs), tested (only tests passed), FAILING, assumed,
-unchecked (checks exist but none ran), unverified (no checks).
       --json             Print the manifest instead of the report.
   -p, --package <name>   Check only this workspace member (repeatable).
       --workspace        Check every workspace member, wherever it's run.
+      --require-verifier Fail the check when a spec wasn't checked, such as when Verus
+                         isn't installed. For CI.
+
+Status: proven (Verus verified its specs), tested (only tests passed), FAILING, assumed,
+unchecked (checks exist but none ran), unverified (no checks).
 
 In a package's directory, the run covers that package. At a workspace root that isn't a
 package, it covers every member. Writes .axiomata/manifest.json for other tools to read.";
@@ -51,6 +54,8 @@ struct Options {
     json: bool,
     packages: Vec<String>,
     all: bool,
+    /// Fail the run when a spec wasn't checked (CORE-16).
+    require_verifier: bool,
     /// For `lock <ID>...`: the axioms to approve. Empty approves every locked axiom.
     ids: Vec<String>,
 }
@@ -97,6 +102,7 @@ fn main() -> ExitCode {
         json: false,
         packages: Vec::new(),
         all: false,
+        require_verifier: false,
         ids: Vec::new(),
     };
     let mut rest = args.iter().skip(1);
@@ -105,6 +111,7 @@ fn main() -> ExitCode {
             "-v" | "--verbose" => options.verbose = true,
             "--json" => options.json = true,
             "--workspace" => options.all = true,
+            "--require-verifier" if mode == Mode::Check => options.require_verifier = true,
             "-p" | "--package" => match rest.next() {
                 Some(name) => options.packages.push(name.clone()),
                 None => {
@@ -246,7 +253,21 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
         verdict.notes.extend(v.notes);
     }
 
-    let manifest = write_manifest(&scope, &reports, &verdict, &problems);
+    let not_checked = run_rules::specs_not_checked(&reports);
+    let facts = RunFacts {
+        failing: reports.iter().any(|r| r.status == Status::Failing),
+        fatal: problems.iter().any(|p| model::is_fatal(p)),
+        violations: !verdict.violations.is_empty(),
+        specs_not_checked: !not_checked.is_empty(),
+    };
+    let passed = run_rules::run_passes(facts, options.require_verifier);
+    let required = Required {
+        verifier: options.require_verifier,
+        not_checked: not_checked.iter().map(|c| c.path()).collect(),
+        axioms: not_checked.iter().map(|c| c.axiom.clone()).collect(),
+    };
+
+    let manifest = write_manifest(&scope, &reports, &verdict, &problems, passed, &required);
     if options.json {
         println!("{}", serde_json::to_string_pretty(&manifest).unwrap());
     } else {
@@ -256,18 +277,26 @@ fn run(mode: Mode, options: &Options) -> ExitCode {
             &verdict,
             &problems,
             &collected.notes,
+            &required,
             options.verbose,
             &paint,
         );
     }
 
-    let failing = reports.iter().any(|r| r.status == Status::Failing);
-    let fatal = problems.iter().any(|p| model::is_fatal(p));
-    if failing || fatal || !verdict.violations.is_empty() {
-        ExitCode::FAILURE
-    } else {
+    if passed {
         ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
+}
+
+/// What `--require-verifier` asked for, and the specs that weren't checked (CORE-16).
+struct Required {
+    verifier: bool,
+    /// The specs not checked, by path. A spec can back several axioms; it's listed once.
+    not_checked: BTreeSet<String>,
+    /// The axioms with a spec not checked.
+    axioms: BTreeSet<String>,
 }
 
 fn write_manifest(
@@ -275,10 +304,14 @@ fn write_manifest(
     reports: &[AxiomReport],
     verdict: &lock::Verdict,
     problems: &[String],
+    passed: bool,
+    required: &Required,
 ) -> serde_json::Value {
     let count = |s: Status| reports.iter().filter(|r| r.status == s).count();
     let manifest = json!({
         "version": 2,
+        "passed": passed,
+        "require_verifier": required.verifier,
         "scope": scope.label(),
         "packages": scope.packages.iter().map(|p| &p.name).collect::<Vec<_>>(),
         "summary": {
@@ -298,6 +331,7 @@ fn write_manifest(
             "notes": verdict.notes,
         },
         "problems": problems,
+        "specs_not_checked": required.not_checked,
     });
     let path = scope.root.join(".axiomata").join("manifest.json");
     if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()) {
@@ -306,12 +340,14 @@ fn write_manifest(
     manifest
 }
 
+#[allow(clippy::too_many_arguments)]
 fn print_report(
     scope: &Scope,
     reports: &[AxiomReport],
     verdict: &lock::Verdict,
     problems: &[String],
     notes: &[String],
+    required: &Required,
     verbose: bool,
     paint: &Paint,
 ) {
@@ -433,6 +469,19 @@ fn print_report(
     }
     for n in notes {
         println!("{}", paint.dim(n));
+    }
+    if required.verifier && !required.not_checked.is_empty() {
+        println!(
+            "{} {} spec(s) were not checked, and --require-verifier needs every spec checked. Axioms affected: {}",
+            paint.red("error:"),
+            required.not_checked.len(),
+            required
+                .axioms
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
 
     let count = |s: Status| reports.iter().filter(|r| r.status == s).count();
