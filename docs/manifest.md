@@ -9,12 +9,15 @@ Fields may be added within a version. Removing or changing the meaning of a fiel
 | Field | Type | Meaning |
 |---|---|---|
 | `version` | number | Format version: `2`. Version 2 replaced the `example < property < proof` tiers with `tested < proven`, the `holds` status with `proven` and `tested`, and the check field `tier` with `kind`. |
+| `passed` | bool | Whether the run passed, as its exit code says (CORE-16). |
+| `require_verifier` | bool | Whether the run was made with `--require-verifier`, so a spec that wasn't checked fails it. |
 | `scope` | string | `"workspace"`, or the package name for a single-package run. |
 | `packages` | string[] | Packages the run covered. |
 | `summary` | object | Counts: `axioms`, `proven`, `tested`, `failing`, `assumed`, `unchecked`, `unverified`, `retired`. |
 | `axioms` | Axiom[] | Every axiom, sorted by package, assumptions first, then ID. |
 | `lock` | object | `ok` (bool), `violations` (string[]), `notes` (string[]). |
 | `problems` | string[] | Anything else worth knowing. Those starting `duplicate axiom ID` fail the run. |
+| `specs_not_checked` | string[] | Paths (`module::check`) of the Verus checks of axioms that aren't retired that weren't run. With `require_verifier`, any of them fails the run. |
 
 ## Axiom
 
@@ -55,7 +58,7 @@ Computed on every run:
 | `check` | string | Function name, or for Verus and trust checks the item's path from the crate root. |
 | `module` | string | Module path (the crate name, for Verus and trust checks); `module::check` identifies it. |
 | `kind` | string | `example`, `property`, `verus` (a spec Verus checks) or `trust` (an item an assumption trusts). |
-| `status` | string | `passed`, `failed`, `not_run` (Verus isn't installed) or `trusted`. |
+| `status` | string | `passed`, `failed`, `not_run` (Verus isn't installed, or doesn't match the `vstd` that `Cargo.lock` pins) or `trusted`. |
 | `message` | string or null | Failure message, e.g. proptest's minimal failing input or Verus's errors. |
 | `file`, `line` | string, number | Where it's defined. |
 | `hash` | string | Hash of its meaning, compared for locked axioms: a test's code (HASH-1), a Verus item's spec and everything it reaches (VERUS-2), or a trusted item's whole code. |

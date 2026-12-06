@@ -9,6 +9,7 @@ pub mod guard;
 pub mod lock;
 pub mod model;
 pub mod risk;
+pub mod run;
 pub mod state;
 
 #[cfg(test)]
@@ -17,6 +18,8 @@ mod checks;
 mod guard_checks;
 #[cfg(test)]
 mod lock_checks;
+#[cfg(test)]
+mod run_checks;
 #[cfg(test)]
 mod state_checks;
 
@@ -163,6 +166,19 @@ axiomata::axioms! {
         proven_by: [crate::lock::plan_update],
         depends: [CORE_5, CORE_6],
         why: "Locking one axiom must not quietly approve pending changes to others; each approval should cover what the person named.",
+    }
+
+    /// A run passes exactly when no axiom is failing, no problem is fatal and no locked axiom
+    /// changed without approval. With `--require-verifier`, it also needs every spec of an
+    /// axiom that isn't retired to have been checked: a spec the verifier didn't check fails
+    /// the run, though its axiom stays `unchecked`, not `failing`.
+    pub CORE_16: invariant {
+        state: proposed,
+        origin: agent,
+        proven_by: [crate::run::run_passes],
+        depends: [CORE_2, CORE_6],
+        formal: "passes(run) ⇔ ¬∃ failing ∧ ¬fatal ∧ violations = ∅ ∧ (require_verifier ⇒ ¬∃ spec not checked)",
+        why: "Without Verus, every spec shows as `unchecked` and the run still passes, so a CI job whose Verus install broke, or a release built without Verus, stays green while nothing is proven. CI needs a way to say that proofs are required. The axiom's status stays `unchecked` because nothing shows its claim is false.",
     }
 
     /// An agent's shell command that runs `axiomata lock` is denied, however it's invoked: by
