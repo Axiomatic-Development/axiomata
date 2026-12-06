@@ -463,6 +463,20 @@ pub fn tier_of(kind: &str) -> Option<Tier> {
 }
 
 impl Status {
+    /// The status a manifest names, as [`Status`]'s `Serialize` writes it.
+    pub fn parse(name: &str) -> Option<Status> {
+        Some(match name {
+            "proven" => Status::Proven,
+            "tested" => Status::Tested,
+            "failing" => Status::Failing,
+            "assumed" => Status::Assumed,
+            "unchecked" => Status::Unchecked,
+            "unverified" => Status::Unverified,
+            "retired" => Status::Retired,
+            _ => return None,
+        })
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Status::Proven => "proven",

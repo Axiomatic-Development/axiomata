@@ -13,7 +13,7 @@ Axiom-driven development. You state what must be true of a project as **axioms**
 | **Core** (language-neutral) | `axiomata-core` | The axiom model, how status follows from evidence, the lockfile recording a person's approval, and the guard deciding what an agent may do. |
 | **Rust adapter** | `axiomata`, `axiomata-macros`, `axiomata-hash`, `axiomata-rust` | How axioms and checks are written in Rust, found in a Cargo workspace, and hashed by meaning. |
 | **Verifier** | [Verus](https://github.com/verus-lang/verus) | Proves Rust code meets its specs, for all inputs, with the Z3 SMT solver. |
-| **CLI** | `axiomata-cli` | `axiomata check`, `lock`, `explain`, and the agent hooks. |
+| **CLI** | `axiomata-cli` | `axiomata check`, `lock`, `explain`, `diff`, and the agent hooks. |
 
 ## Concepts
 
@@ -107,6 +107,18 @@ axiomata retire LEDGER-5       # → retired (a locked one then needs `axiomata 
 ```
 
 `check` exits 1 if an axiom is failing, a locked axiom changed without approval, or two axioms share an ID. Axiom IDs must be unique across the workspace. Each package keeps its own `axiomata.lock`. `--workspace` covers every member wherever it's run.
+
+To see what a change does to axioms, compare two revisions:
+
+```sh
+axiomata diff develop          # develop against the working tree
+axiomata diff develop..HEAD    # two revisions
+axiomata diff develop...HEAD   # from their merge base, as a pull request sees it
+axiomata diff develop -v       # also each statement and each check that changed
+axiomata diff --manifests base.json head.json   # two manifests already written
+```
+
+`diff` checks each revision in a temporary git worktree (under `.axiomata/diff`, with its own target directory so your builds are untouched) and lists the axioms added, removed or changed, and those that **regressed**: their status got worse, as from `proven` to `tested` or from `tested` to `failing` (DIFF-1 to DIFF-3). It exits 1 if an axiom regressed. `--json` prints the diff for other tools.
 
 `axiomata check` writes `.axiomata/manifest.json`: every axiom with its package, status, tier, checks, dependencies and dependents ([format](docs/manifest.md)). Other tools (the future IDE) read this file.
 
