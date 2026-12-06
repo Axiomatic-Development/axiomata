@@ -40,8 +40,8 @@ Options:
       --json             Print the manifest instead of the report.
   -p, --package <name>   Check only this workspace member (repeatable).
       --workspace        Check every workspace member, wherever it's run.
-      --require-verifier Fail the check when a spec wasn't checked, because Verus is
-                         missing or doesn't match the vstd that Cargo.lock pins. For CI.
+      --require-verifier Fail the check when a spec wasn't checked, such as when Verus
+                         isn't installed. For CI.
 
 Status: proven (Verus verified its specs), tested (only tests passed), FAILING, assumed,
 unchecked (checks exist but none ran), unverified (no checks).

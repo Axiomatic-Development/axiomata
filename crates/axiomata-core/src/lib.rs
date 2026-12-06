@@ -173,7 +173,7 @@ axiomata::axioms! {
     /// axiom that isn't retired to have been checked: a spec the verifier didn't check fails
     /// the run, though its axiom stays `unchecked`, not `failing`.
     pub CORE_16: invariant {
-        state: proposed,
+        state: accepted,
         origin: agent,
         proven_by: [crate::run::run_passes],
         depends: [CORE_2, CORE_6],

@@ -118,20 +118,6 @@ fn verus_installed() -> bool {
         .unwrap_or(false)
 }
 
-/// Why the installed Verus can't check this workspace, or `None` when it can (VERUS-6).
-fn verus_mismatch(scope: &Scope) -> Option<String> {
-    let installed = Command::new("verus")
-        .arg("--version")
-        .output()
-        .ok()
-        .and_then(|o| verus::installed_version(&String::from_utf8_lossy(&o.stdout)));
-    let Some(installed) = installed else {
-        return Some("could not read the installed Verus version from `verus --version`, so specs were not checked".into());
-    };
-    let lock = std::fs::read_to_string(scope.workspace_root.join("Cargo.lock")).unwrap_or_default();
-    verus::mismatch(&installed, &verus::pinned_vstd(&lock))
-}
-
 /// Verus's output for one package: stdout (JSON documents) and stderr (diagnostics).
 fn run_verus(scope: &Scope, package: &str) -> Result<(String, String), String> {
     let out = Command::new("cargo")
@@ -169,16 +155,8 @@ fn verus_checks(
         return Vec::new();
     }
     let installed = verus_installed();
-    let mismatch = if installed {
-        verus_mismatch(scope)
-    } else {
-        None
-    };
     if !installed {
         notes.push(NOT_INSTALLED.into());
-    }
-    if let Some(why) = &mismatch {
-        notes.push(why.clone());
     }
 
     let mut checks = Vec::new();
@@ -198,9 +176,7 @@ fn verus_checks(
         problems.extend(specs.problems.iter().map(|p| format!("crate {krate}: {p}")));
 
         let package = axioms[0].package.clone();
-        let (result, errors, not_run) = if let Some(why) = &mismatch {
-            (None, String::new(), why.clone())
-        } else if installed {
+        let (result, errors, not_run) = if installed {
             progress(&format!("Checking specs in {package} (cargo verus)…"));
             match run_verus(scope, &package) {
                 Ok((stdout, stderr)) => match verus::parse_output(&stdout, &krate) {

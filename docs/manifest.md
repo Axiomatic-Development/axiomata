@@ -58,7 +58,7 @@ Computed on every run:
 | `check` | string | Function name, or for Verus and trust checks the item's path from the crate root. |
 | `module` | string | Module path (the crate name, for Verus and trust checks); `module::check` identifies it. |
 | `kind` | string | `example`, `property`, `verus` (a spec Verus checks) or `trust` (an item an assumption trusts). |
-| `status` | string | `passed`, `failed`, `not_run` (Verus isn't installed, or doesn't match the `vstd` that `Cargo.lock` pins) or `trusted`. |
+| `status` | string | `passed`, `failed`, `not_run` (Verus isn't installed) or `trusted`. |
 | `message` | string or null | Failure message, e.g. proptest's minimal failing input or Verus's errors. |
 | `file`, `line` | string, number | Where it's defined. |
 | `hash` | string | Hash of its meaning, compared for locked axioms: a test's code (HASH-1), a Verus item's spec and everything it reaches (VERUS-2), or a trusted item's whole code. |

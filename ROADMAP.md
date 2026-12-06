@@ -89,11 +89,9 @@ Done:
   the stop hook (GUARD-4) and Verus check outcomes (VERUS-1).
 - **Failing without the verifier**: `axiomata check --require-verifier` fails the run when a
   spec wasn't checked (CORE-16). CI and releases use it.
-- **Verus version check**: Verus runs only when the installed release matches the `vstd`
-  that `Cargo.lock` pins; otherwise specs aren't checked, and the report names both versions
-  (VERUS-5, VERUS-6).
 
 Still to do:
+- **Verus version check**: compare the installed Verus with the `vstd` version a crate pins.
 - **Prove the rest of the core**: CORE-5 (a fresh lock verifies) and CORE-7 (what a definition
   hash depends on) are still only tested.
 - **Finer attribution**: a Verus error currently fails every spec in its crate (VERUS-1).
