@@ -3,6 +3,7 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use vstd::prelude::*;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Package {
@@ -137,6 +138,150 @@ pub fn crate_roots(metadata_json: &[u8]) -> Result<Vec<CrateRoot>, String> {
         .collect())
 }
 
+verus! {
+
+/// Which workspace members a run covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Covers {
+    /// Only the member at this index: the run is in its directory.
+    Package(usize),
+    /// The members at these indices.
+    Members(Vec<usize>),
+}
+
+/// Whether `name` is some member's name.
+pub open spec fn is_member(names: Seq<String>, name: String) -> bool {
+    exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name@
+}
+
+/// Whether some member's directory holds the one the run is in.
+pub open spec fn inside_some(contains: Seq<bool>) -> bool {
+    exists|i: int| 0 <= i < contains.len() && #[trigger] contains[i]
+}
+
+/// Which members a run covers (CORE-9). With no `-p` and no `--all`, run in a member's
+/// directory (the deepest, if they nest), it covers only that member. Otherwise it covers
+/// every member, or exactly the members chosen with `-p`, in the order chosen, and refuses a
+/// name that is no member's. `contains[i]`: member `i`'s directory holds the run's directory;
+/// `depth[i]`: how deep member `i`'s directory is.
+pub fn covers(
+    contains: &[bool],
+    depth: &[usize],
+    names: &[String],
+    selected: &[String],
+    all: bool,
+) -> (r: Result<Covers, usize>)
+    requires
+        contains.len() == names.len(),
+        depth.len() == names.len(),
+    ensures
+        selected.len() == 0 && !all && inside_some(contains@) ==> (r matches Ok(
+            Covers::Package(p),
+        ) && p < names.len() && contains[p as int] && forall|i: int|
+            0 <= i < names.len() && #[trigger] contains[i] ==> depth[i] <= depth[p as int]),
+        selected.len() == 0 && (all || !inside_some(contains@)) ==> (r matches Ok(
+            Covers::Members(m),
+        ) && m.len() == names.len() && forall|k: int| 0 <= k < m.len() ==> #[trigger] m[k] == k),
+        selected.len() > 0 ==> (r is Err <==> exists|s: int|
+            0 <= s < selected.len() && !is_member(names@, #[trigger] selected[s])),
+        r matches Err(s) ==> s < selected.len() && !is_member(names@, selected[s as int]),
+        selected.len() > 0 ==> (r matches Ok(Covers::Members(m)) ==> m.len() == selected.len()
+            && forall|k: int|
+            0 <= k < m.len() ==> #[trigger] m[k] < names.len() && names[m[k] as int]@
+                == selected[k]@),
+        selected.len() > 0 ==> !(r matches Ok(Covers::Package(_))),
+{
+    let n = names.len();
+    if selected.is_empty() && !all {
+        let mut best: Option<usize> = None;
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                n == names.len(),
+                contains.len() == n,
+                depth.len() == n,
+                i <= n,
+                best is None ==> forall|j: int| 0 <= j < i ==> !#[trigger] contains[j],
+                best matches Some(b) ==> b < i && contains[b as int] && forall|j: int|
+                    0 <= j < i && #[trigger] contains[j] ==> depth[j] <= depth[b as int],
+            decreases n - i,
+        {
+            if contains[i] {
+                match best {
+                    Some(b) => if depth[i] >= depth[b] {
+                        best = Some(i);
+                    },
+                    None => best = Some(i),
+                }
+            }
+            i += 1;
+        }
+        if let Some(b) = best {
+            return Ok(Covers::Package(b));
+        }
+    }
+    let mut m: Vec<usize> = Vec::new();
+    if selected.is_empty() {
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                i <= n,
+                m.len() == i,
+                forall|k: int| 0 <= k < i ==> #[trigger] m[k] == k,
+            decreases n - i,
+        {
+            m.push(i);
+            i += 1;
+        }
+        return Ok(Covers::Members(m));
+    }
+    let mut s: usize = 0;
+    while s < selected.len()
+        invariant
+            n == names.len(),
+            s <= selected.len(),
+            m.len() == s,
+            forall|k: int| 0 <= k < s ==> is_member(names@, #[trigger] selected[k]),
+            forall|k: int|
+                0 <= k < m.len() ==> #[trigger] m[k] < n && names[m[k] as int]@ == selected[k]@,
+        decreases selected.len() - s,
+    {
+        let mut j: usize = 0;
+        let mut found: Option<usize> = None;
+        while j < n && found.is_none()
+            invariant
+                n == names.len(),
+                s < selected.len(),
+                j <= n,
+                found is None ==> forall|k: int|
+                    0 <= k < j ==> (#[trigger] names[k])@ != selected[s as int]@,
+                found matches Some(f) ==> f < n && names[f as int]@ == selected[s as int]@,
+            decreases n - j,
+        {
+            if names[j] == selected[s] {
+                found = Some(j);
+            }
+            j += 1;
+        }
+        match found {
+            Some(f) => {
+                assert(names@[f as int]@ == selected@[s as int]@);
+                m.push(f);
+            },
+            None => {
+                assert(j == n);
+                assert(!is_member(names@, selected@[s as int]));
+                assert(!is_member(names@, selected[s as int]));
+                return Err(s);
+            },
+        }
+        s += 1;
+    }
+    Ok(Covers::Members(m))
+}
+
+}
+
 /// The package containing `cwd`; otherwise every workspace member. Naming packages in
 /// `selected`, or passing `all`, makes it a workspace run over those packages.
 pub fn scope_from(
@@ -161,35 +306,21 @@ pub fn scope_from(
         })
         .collect();
 
-    let here = members
-        .iter()
-        .filter(|p| cwd.starts_with(&p.dir))
-        .max_by_key(|p| p.dir.components().count());
-
-    if selected.is_empty()
-        && !all
-        && let Some(p) = here
-    {
-        return Ok(Scope {
-            root: p.dir.clone(),
-            packages: vec![p.clone()],
-            workspace: false,
-            workspace_root: meta.workspace_root,
-            crate_roots: Vec::new(),
-        });
-    }
-
-    let packages: Vec<Package> = if selected.is_empty() {
-        members
-    } else {
-        let mut chosen = Vec::new();
-        for name in selected {
-            match members.iter().find(|p| &p.name == name) {
-                Some(p) => chosen.push(p.clone()),
-                None => return Err(format!("no workspace member named `{name}`")),
-            }
+    let contains: Vec<bool> = members.iter().map(|p| cwd.starts_with(&p.dir)).collect();
+    let depth: Vec<usize> = members.iter().map(|p| p.dir.components().count()).collect();
+    let names: Vec<String> = members.iter().map(|p| p.name.clone()).collect();
+    let packages: Vec<Package> = match covers(&contains, &depth, &names, selected, all) {
+        Ok(Covers::Package(p)) => {
+            return Ok(Scope {
+                root: members[p].dir.clone(),
+                packages: vec![members[p].clone()],
+                workspace: false,
+                workspace_root: meta.workspace_root,
+                crate_roots: Vec::new(),
+            });
         }
-        chosen
+        Ok(Covers::Members(m)) => m.into_iter().map(|i| members[i].clone()).collect(),
+        Err(s) => return Err(format!("no workspace member named `{}`", selected[s])),
     };
     Ok(Scope {
         root: meta.workspace_root.clone(),

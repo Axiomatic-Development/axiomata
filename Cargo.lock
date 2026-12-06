@@ -37,6 +37,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -71,6 +72,7 @@ dependencies = [
  "serde",
  "serde_json",
  "verus_syn",
+ "vstd",
 ]
 
 [[package]]

@@ -6,6 +6,7 @@ definition = "eb9aa4b8fe7760a8"
 
 [axioms.CORE-9.checks]
 "axiomata_rust::checks::scope_follows_where_it_is_run" = "99d9f0590b23eba6:6f882ce9a73697e0:e3b0c44298fc1c14"
+"axiomata_rust::workspace::covers" = "d6af623a7007b7e3:"
 
 [axioms.VERUS-3]
 definition = "40744389e2a496b4"

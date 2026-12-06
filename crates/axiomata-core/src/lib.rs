@@ -8,6 +8,7 @@
 pub mod guard;
 pub mod lock;
 pub mod model;
+pub mod risk;
 pub mod state;
 
 #[cfg(test)]
@@ -33,6 +34,7 @@ axiomata::axioms! {
     /// give none. With no passing check it has no tier.
     pub CORE_1: invariant {
         state: locked,
+        proven_by: [crate::model::judge, crate::model::tier_of_kind],
         formal: "tier(a) = max { tier(kind(c)) | c ∈ checks(a), passed(c), kind(c) ≠ trust }",
         why: "Tiers are derived from evidence, never declared, so they can't overstate it. Only a verifier gives `proven`: tests try some inputs, Verus covers all of them.",
     }
@@ -41,6 +43,7 @@ axiomata::axioms! {
     /// whatever its other checks or its kind.
     pub CORE_2: invariant {
         state: locked,
+        proven_by: [crate::model::judge],
         formal: "¬retired(a) ⇒ (status(a) = failing ⇔ ∃ c ∈ checks(a) : failed(c))",
         why: "One failing check is enough to doubt an axiom; passing checks can't outvote it.",
     }
@@ -50,6 +53,7 @@ axiomata::axioms! {
     /// unverified if it has none. A retired axiom is retired.
     pub CORE_3: invariant {
         state: locked,
+        proven_by: [crate::model::judge],
         depends: [CORE_2],
         why: "Every axiom gets exactly one status, and the absence of evidence is visible.",
     }
@@ -57,6 +61,7 @@ axiomata::axioms! {
     /// An axiom is at risk from exactly the failing axioms reachable through its dependencies.
     pub CORE_4: invariant {
         state: locked,
+        proven_by: [crate::risk::at_risk],
         depends: [CORE_2],
         formal: "at_risk(a) = { b ∈ deps⁺(a) | status(b) = failing }",
         why: "A broken foundation should be visible on everything built on it.",
@@ -74,6 +79,7 @@ axiomata::axioms! {
     /// removing one of its checks, unlocking it, or removing it. Adding a check is not.
     pub CORE_6: invariant {
         state: locked,
+        proven_by: [crate::lock::compare],
         depends: [CORE_7],
         why: "Locked axioms are the goalposts; nobody, agent or person, moves them without approval.",
     }
@@ -96,6 +102,7 @@ axiomata::axioms! {
     /// reported with both locations, and the run fails.
     pub CORE_10: invariant {
         state: locked,
+        proven_by: [crate::model::first_seen],
         why: "An ID names one claim. Found by workspace mode's first run, when two packages both declared STACK-1.",
     }
 
@@ -106,6 +113,7 @@ axiomata::axioms! {
     pub CORE_11: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::lock::compare],
         depends: [CORE_6],
         why: "Found while preparing 0.0.1: GUARD-5's list of install commands could shrink without tripping its lock, because only the check function was hashed.",
     }
@@ -117,6 +125,7 @@ axiomata::axioms! {
     pub CORE_12: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::lock::compare],
         depends: [CORE_11],
         why: "Helpers and generators shared between check files could be weakened without tripping the lock, because CORE-11 only reads a check's own file.",
     }
@@ -127,6 +136,10 @@ axiomata::axioms! {
     pub CORE_13: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [
+            crate::state::review_pending,
+            crate::state::lemma_reviewed_after_any_command,
+        ],
         why: "`axiomata check` and `explain` flagged every agent-written axiom as needing review, including ones a person had already accepted or locked, so the flag no longer told anyone what was waiting on them.",
     }
 
@@ -137,6 +150,7 @@ axiomata::axioms! {
     pub CORE_14: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::state::step],
         why: "States were changed by editing source by hand. Commands make the common moves one step, and leave the moves that loosen a commitment (unlocking, un-retiring) to a deliberate edit.",
     }
 
@@ -146,6 +160,7 @@ axiomata::axioms! {
     pub CORE_15: invariant {
         state: accepted,
         origin: agent,
+        proven_by: [crate::lock::plan_update],
         depends: [CORE_5, CORE_6],
         why: "Locking one axiom must not quietly approve pending changes to others; each approval should cover what the person named.",
     }
@@ -178,6 +193,7 @@ axiomata::axioms! {
     /// is warned. An unchanged tree or a passing check never blocks.
     pub GUARD_4: invariant {
         state: locked,
+        proven_by: [crate::guard::stop_verdict],
         why: "Work isn't done while an axiom fails. The second attempt is let through because some failures, such as an unapproved lock change, need a person and would otherwise loop forever.",
     }
 

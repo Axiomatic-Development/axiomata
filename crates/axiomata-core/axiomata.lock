@@ -6,30 +6,36 @@ definition = "42633465a38c927d"
 
 [axioms.CORE-1.checks]
 "axiomata_core::checks::tier_is_strongest_passing_check" = "aa45c65af7621484:77f7fe7a49a25b0b:e3b0c44298fc1c14"
+"axiomata_core::model::judge" = "2f23d176e4dfc056:"
+"axiomata_core::model::tier_of_kind" = "d0f2fee7b12cdd1a:"
 
 [axioms.CORE-10]
 definition = "6a050f6dd2af2fe5"
 
 [axioms.CORE-10.checks]
 "axiomata_core::checks::duplicate_ids_are_fatal_and_name_both_places" = "c727d5f67453beec:235d267e105c64d9:e3b0c44298fc1c14"
+"axiomata_core::model::first_seen" = "a731772c897f8901:"
 
 [axioms.CORE-2]
 definition = "d653c1cfd7f3f5b9"
 
 [axioms.CORE-2.checks]
 "axiomata_core::checks::failing_exactly_when_a_check_failed" = "68fa44f0aa1f7a88:75be191d1bf32ec6:e3b0c44298fc1c14"
+"axiomata_core::model::judge" = "2f23d176e4dfc056:"
 
 [axioms.CORE-3]
 definition = "4f3b0246bb7aabf9"
 
 [axioms.CORE-3.checks]
 "axiomata_core::checks::every_axiom_gets_the_right_status" = "c443163640228921:75be191d1bf32ec6:e3b0c44298fc1c14"
+"axiomata_core::model::judge" = "2f23d176e4dfc056:"
 
 [axioms.CORE-4]
 definition = "753084ae4a964a18"
 
 [axioms.CORE-4.checks]
 "axiomata_core::checks::at_risk_is_exactly_failing_reachable_dependencies" = "c6fdb9c7df1a271c:4ce29e34e8b287bb:e3b0c44298fc1c14"
+"axiomata_core::risk::at_risk" = "8351a9a059c7bb70:"
 
 [axioms.CORE-5]
 definition = "610ef415078b225d"
@@ -43,6 +49,7 @@ definition = "0f60cd44e5139711"
 [axioms.CORE-6.checks]
 "axiomata_core::checks::adding_a_check_to_a_locked_axiom_is_not_a_violation" = "a2995e66f86b6f14:69a339b1bbbbf3db:e3b0c44298fc1c14"
 "axiomata_core::checks::any_change_to_a_locked_axiom_is_a_violation" = "d6426e238d640341:40307df8b3c15c6f:e3b0c44298fc1c14"
+"axiomata_core::lock::compare" = "85bf0fdbebb4634b:"
 
 [axioms.CORE-7]
 definition = "8a396e6ac7ae4144"
@@ -78,6 +85,7 @@ definition = "7830899cc4d5cd75"
 definition = "ed89027c2954b7ac"
 
 [axioms.GUARD-4.checks]
+"axiomata_core::guard::stop_verdict" = "97e2ef9e34b0a9d6:"
 "axiomata_core::guard_checks::stopping_follows_the_check" = "dbc0d5c5e6d66035:e3b0c44298fc1c14:e3b0c44298fc1c14"
 
 [axioms.GUARD-5]

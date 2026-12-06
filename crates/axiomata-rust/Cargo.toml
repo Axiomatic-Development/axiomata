@@ -16,6 +16,10 @@ quote.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 verus_syn.workspace = true
+vstd.workspace = true
+
+[package.metadata.verus]
+verify = true
 
 [lints]
 workspace = true
