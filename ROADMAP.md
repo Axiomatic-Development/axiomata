@@ -83,12 +83,19 @@ Done:
 - **Kani removed**: one formal backend. Kani contracts could return as another backend for
   code outside Verus's subset.
 
+- **A verified kernel**: Axiomata's own rules are proven with Verus: status and tier
+  (CORE-1 to CORE-3), at-risk propagation (CORE-4), lock comparison (CORE-6, CORE-11,
+  CORE-12), duplicate IDs (CORE-10), axiom states (CORE-13 to CORE-15), run scope (CORE-9),
+  the stop hook (GUARD-4) and Verus check outcomes (VERUS-1).
+- **Failing without the verifier**: `axiomata check --require-verifier` fails the run when a
+  spec wasn't checked (CORE-16). CI and releases use it.
+- **Verus version check**: Verus runs only when the installed release matches the `vstd`
+  that `Cargo.lock` pins; otherwise specs aren't checked, and the report names both versions
+  (VERUS-5, VERUS-6).
+
 Still to do:
-- **A verified kernel**: prove Axiomata's own core rules (CORE-1 to CORE-4, CORE-6) with
-  Verus, so they're `proven` instead of `tested`.
-- **Failing without the verifier**: an option (for CI) that treats specs Verus didn't check as
-  failures, not `unchecked`.
-- **Verus version check**: compare the installed Verus with the `vstd` version a crate pins.
+- **Prove the rest of the core**: CORE-5 (a fresh lock verifies) and CORE-7 (what a definition
+  hash depends on) are still only tested.
 - **Finer attribution**: a Verus error currently fails every spec in its crate (VERUS-1).
   That's sound, but per-function attribution through the call graph would say more.
 

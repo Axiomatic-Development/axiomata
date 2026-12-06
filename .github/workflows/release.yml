@@ -18,6 +18,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The Verus release must match the vstd version in Cargo.toml, and its toolchain.
+  VERUS_VERSION: 0.2026.11.29.f823b28
+  VERUS_TOOLCHAIN: 1.100.0
 
 jobs:
   plan:
@@ -52,10 +55,17 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+      - name: Install Verus
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/verus.zip" \
+            "https://github.com/verus-lang/verus/releases/download/release/${VERUS_VERSION}/verus-${VERUS_VERSION}-x86-linux.zip"
+          unzip -q "$RUNNER_TEMP/verus.zip" -d "$HOME/verus"
+          echo "$HOME/verus/verus-x86-linux" >> "$GITHUB_PATH"
+          rustup toolchain install "$VERUS_TOOLCHAIN" --profile minimal -c rustc-dev,llvm-tools
       - name: Tests
         run: cargo test --workspace --locked
       - name: Axioms
-        run: cargo run -q -p axiomata-cli -- check
+        run: cargo run -q -p axiomata-cli -- check --require-verifier
       - uses: actions/upload-artifact@v7
         with:
           name: manifest

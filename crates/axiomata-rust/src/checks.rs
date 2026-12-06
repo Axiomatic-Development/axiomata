@@ -1,6 +1,6 @@
 use crate::verus::{self, CrateResult, CrateSpecs, Escape};
 use crate::workspace::{MetaPackage, MetaTarget, Metadata, Scope, scope_from};
-use crate::{CORE_9, VERUS_1, VERUS_2, VERUS_3, VERUS_4};
+use crate::{CORE_9, VERUS_1, VERUS_2, VERUS_3, VERUS_4, VERUS_6};
 use axiomata::proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -322,4 +322,72 @@ fn verus_output_is_read_per_crate() {
         verus::error_summary(stderr, 5),
         "error: postcondition not satisfied (examples/ledger/src/ledger.rs:54:13)"
     );
+}
+
+fn release(d: (u32, u32, u32)) -> String {
+    format!("0.{}.{:02}.{:02}.f823b28", d.0, d.1, d.2)
+}
+
+fn vstd(d: (u32, u32, u32)) -> String {
+    format!("0.0.0-{}-{:02}-{:02}-0413", d.0, d.1, d.2)
+}
+
+#[axiomata::property(VERUS_6)]
+fn verus_runs_exactly_when_every_pinned_vstd_has_its_date(
+    installed: (u32, u32, u32),
+    pinned: Vec<(u32, u32, u32)>,
+) {
+    let small = |d: (u32, u32, u32)| (2020 + d.0 % 4, 1 + d.1 % 2, 1 + d.2 % 2);
+    let installed = small(installed);
+    let pinned: Vec<(u32, u32, u32)> = pinned.into_iter().map(small).collect();
+    let versions: Vec<String> = pinned.iter().copied().map(vstd).collect();
+    let why = verus::mismatch(&release(installed), &versions);
+    let expected = !pinned.is_empty() && pinned.iter().all(|d| *d == installed);
+    prop_assert_eq!(why.is_none(), expected);
+    if let Some(why) = why {
+        prop_assert!(why.contains("not checked"));
+        if !pinned.is_empty() {
+            prop_assert!(why.contains(&release(installed)));
+            for (d, v) in pinned.iter().zip(&versions) {
+                prop_assert_eq!(why.contains(v.as_str()), *d != installed);
+            }
+        }
+    }
+}
+
+#[axiomata::example(VERUS_6)]
+fn versions_are_read_from_verus_and_cargo_lock() {
+    let output = "Verus\n  Version: 0.2026.11.29.f823b28\n  Profile: release\n";
+    assert_eq!(
+        verus::installed_version(output).as_deref(),
+        Some("0.2026.11.29.f823b28")
+    );
+    assert_eq!(
+        verus::installed_version("Verus\n  Profile: release\n"),
+        None
+    );
+
+    let lock = "[[package]]\nname = \"vstd\"\nversion = \"0.0.0-2026-11-29-0413\"\n\n[[package]]\nname = \"verus_builtin\"\nversion = \"0.0.0-2026-11-01-0251\"\n";
+    let pinned = verus::pinned_vstd(lock);
+    assert_eq!(pinned, ["0.0.0-2026-11-29-0413"]);
+    assert_eq!(verus::mismatch("0.2026.11.29.f823b28", &pinned), None);
+
+    let why = verus::mismatch("0.2026.11.01.0123abc", &pinned).unwrap();
+    assert!(why.contains("0.2026.11.01.0123abc") && why.contains("0.0.0-2026-11-29-0413"));
+
+    assert!(verus::mismatch("0.2026.11.29.f823b28", &[]).is_some());
+    for unreadable in [
+        "",
+        "main",
+        "0.2026.11.29",
+        "1.2026.11.29.abc",
+        "0.2026.xx.29.abc",
+    ] {
+        assert!(
+            verus::mismatch(unreadable, &pinned).is_some(),
+            "{unreadable}"
+        );
+    }
+    assert_eq!(verus::vstd_date("0.0.0-2026-11-29"), None);
+    assert_eq!(verus::vstd_date("0.1.0-2026-11-29-0413"), None);
 }

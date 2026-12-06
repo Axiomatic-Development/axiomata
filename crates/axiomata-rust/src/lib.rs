@@ -33,6 +33,26 @@ axiomata::axioms! {
         why: "Verus results are read from this output. If the format changes, specs show as failing or not checked, never as proven.",
     }
 
+    /// A Verus release is versioned `0.YYYY.MM.DD.<commit>`, and `verus --version` prints it
+    /// after `Version:`. The `vstd` published with it is versioned `0.0.0-YYYY-MM-DD-<time>`,
+    /// with the same date, and a release checks code only against the `vstd` of its own date.
+    pub VERUS_5: assumption {
+        state: proposed,
+        origin: agent,
+        why: "Matching the installed Verus with the pinned vstd (VERUS-6) rests on this naming. If it changes, versions stop matching and specs show as not checked, never as proven.",
+    }
+
+    /// Verus is run on a workspace's crates only when the installed release's date can be read
+    /// and every `vstd` version the workspace's `Cargo.lock` pins, of which there is at least
+    /// one, has that date. Otherwise their specs are not checked, and the reason names the
+    /// installed release and the pinned versions.
+    pub VERUS_6: invariant {
+        state: proposed,
+        origin: agent,
+        depends: [VERUS_5],
+        why: "A Verus release built for another vstd fails in ways that look like proof errors, or silently checks against a different library. Saying which versions disagree turns that into one clear fix.",
+    }
+
     /// A Verus check passes exactly when Verus verified its crate without errors, the named
     /// item is among the functions Verus processed, and the crate has no trusted escape that a
     /// locked assumption doesn't name. When Verus didn't run, the check didn't run either.
