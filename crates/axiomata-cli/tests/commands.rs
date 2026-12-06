@@ -1,7 +1,7 @@
 //! Axioms about the `axiomata` command as a whole, checked by running the built binary on
 //! small fixture workspaces written at run time.
 
-use axiomata_core::CORE_16;
+use axiomata_core::{CORE_16, DIFF_1, DIFF_2, DIFF_3};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,6 +26,19 @@ axiomata::axioms! {
         origin: agent,
         depends: [CLI_1],
         why: "Tools read the manifest, people read the report, and CI reads the exit code. If they disagree, one of them is lying about the run.",
+    }
+
+    /// `axiomata diff <base>..<head>` checks each revision in a temporary git worktree and
+    /// lists the axioms DIFF-1 and DIFF-2 call added, removed or changed, marking those DIFF-3
+    /// calls regressed; `axiomata diff <base>` compares with the working tree. The working tree
+    /// and the repository's worktrees are left as they were. It exits 1 exactly when an axiom
+    /// regressed, 0 when none did, and 2 when a side couldn't be checked or the arguments are
+    /// wrong. `--json` gives the same diff as JSON.
+    pub CLI_3: invariant {
+        state: accepted,
+        origin: agent,
+        depends: [CLI_1, DIFF_1, DIFF_2, DIFF_3],
+        why: "Review by axiom starts here: a pull request shown as its effect on axioms, and CI failing when it weakens one. The command has to check both sides the same way, without disturbing the work in progress it's run from.",
     }
 }
 
@@ -294,4 +307,211 @@ fn nothing_to_judge_exits_two() {
     let run = axiomata(&empty, &["check", "--no-such-option"]);
     assert_eq!(run.code, 2);
     assert!(run.stderr.contains("unknown option"));
+}
+
+/// Runs `git` in `dir` and returns its standard output, panicking if it fails.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.com",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Two axioms with passing examples, and a third with none.
+const DIFF_BASE: &str = r#"
+axiomata::axioms! {
+    /// Addition is commutative.
+    pub FIX_1: invariant { state: accepted, }
+
+    /// Multiplication is commutative.
+    pub FIX_2: invariant { state: accepted, }
+
+    /// To be removed.
+    pub FIX_3: invariant { state: accepted, }
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[axiomata::example(FIX_1)]
+    fn add() {
+        assert_eq!(2 + 3, 3 + 2);
+    }
+
+    #[axiomata::example(FIX_2)]
+    fn multiply() {
+        assert_eq!(2 * 3, 3 * 2);
+    }
+}
+"#;
+
+/// FIX-1's check now fails, FIX-2 is reworded, FIX-3 is gone and FIX-4 is new.
+const DIFF_HEAD: &str = r#"
+axiomata::axioms! {
+    /// Addition is commutative.
+    pub FIX_1: invariant { state: accepted, }
+
+    /// Multiplication of two numbers is commutative.
+    pub FIX_2: invariant { state: accepted, }
+
+    /// Newly added.
+    pub FIX_4: invariant { state: accepted, }
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[axiomata::example(FIX_1)]
+    fn add() {
+        assert_eq!(2 + 3, 6);
+    }
+
+    #[axiomata::example(FIX_2)]
+    fn multiply() {
+        assert_eq!(2 * 3, 3 * 2);
+    }
+}
+"#;
+
+/// A fixture git repository named `name` with `DIFF_BASE` committed, then `DIFF_HEAD`. The
+/// worktrees' target directory is kept from one test run to the next, so dependencies build
+/// once.
+fn diff_fixture(name: &str) -> PathBuf {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let cache = tmp.join(format!("{name}_target"));
+    let kept = tmp
+        .join("fixtures")
+        .join(name)
+        .join(".axiomata/diff/target");
+    if kept.exists() {
+        let _ = std::fs::remove_dir_all(&cache);
+        std::fs::rename(&kept, &cache).unwrap();
+    }
+    let dir = fixture(name, DIFF_BASE, false);
+    let _ = std::fs::remove_dir_all(dir.join(".git"));
+    if cache.exists() {
+        std::fs::create_dir_all(dir.join(".axiomata/diff")).unwrap();
+        std::fs::rename(&cache, &kept).unwrap();
+    }
+    std::fs::write(dir.join(".gitignore"), "/target\n.axiomata/\n").unwrap();
+    git(&dir, &["init", "--quiet"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "base"]);
+    std::fs::write(dir.join("src/lib.rs"), DIFF_HEAD).unwrap();
+    git(&dir, &["commit", "--quiet", "-am", "head"]);
+    dir
+}
+
+#[axiomata::example(CLI_3)]
+fn a_diff_of_two_revisions_lists_each_change_and_exits_one_on_a_regression() {
+    let dir = diff_fixture("fixture_diff_revisions");
+    let run = axiomata(&dir, &["diff", "HEAD~1..HEAD", "--json"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    let diff: Value = serde_json::from_str(&run.stdout).expect("--json prints JSON");
+
+    let listed: Vec<(&str, &str, bool)> = diff["axioms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            (
+                a["id"].as_str().unwrap(),
+                a["change"].as_str().unwrap(),
+                a["regressed"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("FIX-1", "changed", true),
+            ("FIX-2", "changed", false),
+            ("FIX-3", "removed", false),
+            ("FIX-4", "added", false),
+        ]
+    );
+    let fix1 = &diff["axioms"][0];
+    assert_eq!(fix1["base_status"], "tested");
+    assert_eq!(fix1["head_status"], "failing");
+    assert_eq!(diff["axioms"][1]["definition_changed"], true);
+    assert_eq!(diff["base"]["passed"], true);
+    assert_eq!(diff["head"]["passed"], false);
+    assert_eq!(
+        diff["summary"],
+        serde_json::json!({"regressed": 1, "changed": 2, "added": 1, "removed": 1})
+    );
+
+    let text = axiomata(&dir, &["diff", "HEAD~1..HEAD"]);
+    assert_eq!(text.code, 1, "{}{}", text.stdout, text.stderr);
+    for word in ["Regressed", "FIX-1", "Added", "FIX-4", "Removed", "FIX-3"] {
+        assert!(text.stdout.contains(word), "{word} in:\n{}", text.stdout);
+    }
+
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git(&dir, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+}
+
+#[axiomata::example(CLI_3)]
+fn a_diff_without_regressions_exits_zero() {
+    let dir = diff_fixture("fixture_diff_working_tree");
+    let run = axiomata(&dir, &["diff", "HEAD"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("No axiom changed"), "{}", run.stdout);
+
+    let fixed = DIFF_HEAD.replace("assert_eq!(2 + 3, 6)", "assert_eq!(2 + 3, 5)");
+    std::fs::write(dir.join("src/lib.rs"), fixed).unwrap();
+    let run = axiomata(&dir, &["diff", "HEAD", "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let diff: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(diff["axioms"][0]["id"], "FIX-1");
+    assert_eq!(diff["axioms"][0]["head_status"], "tested");
+    assert_eq!(diff["head"]["label"], "working tree");
+
+    let saved = dir.join(".axiomata/manifest.json");
+    let run = axiomata(
+        &dir,
+        &[
+            "diff",
+            "--manifests",
+            saved.to_str().unwrap(),
+            saved.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("No axiom changed"), "{}", run.stdout);
+}
+
+#[axiomata::example(CLI_3)]
+fn a_diff_that_cannot_check_a_side_exits_two() {
+    let dir = diff_fixture("fixture_diff_broken");
+    let run = axiomata(&dir, &["diff", "no-such-revision..HEAD"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("not a commit"), "{}", run.stderr);
+
+    let run = axiomata(&dir, &["diff"]);
+    assert_eq!(run.code, 2);
+
+    let run = axiomata(&dir, &["diff", "HEAD", "--no-such-option"]);
+    assert_eq!(run.code, 2);
+    assert!(run.stderr.contains("unknown argument"));
 }

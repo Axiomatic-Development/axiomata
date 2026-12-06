@@ -5,6 +5,7 @@
 //!
 //! Its rules are stated as axioms below and checked with Axiomata itself.
 
+pub mod diff;
 pub mod guard;
 pub mod lock;
 pub mod model;
@@ -14,6 +15,8 @@ pub mod state;
 
 #[cfg(test)]
 mod checks;
+#[cfg(test)]
+mod diff_checks;
 #[cfg(test)]
 mod guard_checks;
 #[cfg(test)]
@@ -179,6 +182,39 @@ axiomata::axioms! {
         depends: [CORE_2, CORE_6],
         formal: "passes(run) ⇔ ¬∃ failing ∧ ¬fatal ∧ violations = ∅ ∧ (require_verifier ⇒ ¬∃ spec not checked)",
         why: "Without Verus, every spec shows as `unchecked` and the run still passes, so a CI job whose Verus install broke, or a release built without Verus, stays green while nothing is proven. CI needs a way to say that proofs are required. The axiom's status stays `unchecked` because nothing shows its claim is false.",
+    }
+
+    /// A diff of two runs pairs their axioms by ID: an axiom only in the base is removed, one
+    /// only in the head is added and listed once, and one in both is compared with itself.
+    /// Every axiom of either run is accounted for.
+    pub DIFF_1: invariant {
+        state: accepted,
+        origin: agent,
+        proven_by: [crate::diff::pair_by_id],
+        depends: [CORE_10],
+        why: "A review by axiom is only as good as its accounting: an axiom that silently drops out of the diff, or is compared with the wrong one, hides exactly the change a reviewer needs to see.",
+    }
+
+    /// An axiom in both runs is listed as changed exactly when its definition hash, state,
+    /// status or tier differs, or one of its checks (paired by `module::check`) was added,
+    /// removed, or differs in kind, hash, dependency hashes or outcome. Where it's declared,
+    /// its rationale and failure messages don't count.
+    pub DIFF_2: invariant {
+        state: accepted,
+        origin: agent,
+        depends: [DIFF_1, CORE_7],
+        why: "The diff says which axioms a change affects. It reports what the lock compares (CORE-6) and what the run judged, and leaves out moves and rewording, which would bury real changes in noise.",
+    }
+
+    /// An axiom in both runs regressed exactly when its status got worse, ranking failing
+    /// below unverified, unchecked, tested or assumed, and proven, in that order. Starting to
+    /// fail is always a regression, unless the axiom was retired; retiring is never one.
+    pub DIFF_3: invariant {
+        state: accepted,
+        origin: agent,
+        proven_by: [crate::diff::is_regression],
+        depends: [CORE_3],
+        why: "A pull request that turns a proven axiom into a merely tested one, or a tested one into an unchecked one, weakens the evidence without failing any check. Calling that out is what review by axiom is for.",
     }
 
     /// An agent's shell command that runs `axiomata lock` is denied, however it's invoked: by

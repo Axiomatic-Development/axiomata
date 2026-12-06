@@ -16,8 +16,8 @@ The order work is planned in, across the phases below, and why.
 2. **Prove CORE-5 and CORE-7** (Phase 2.5). The last core rules that are only tested. CORE-5
    goes through TOML and CORE-7 through SHA-256, so the proof covers a model of each and the
    rest stays tested.
-3. **`axiomata diff <base>..<head>`** (Phase 3), then **a GitHub Action with pull request
-   summaries by axiom** (Phase 5) built on it.
+3. **A GitHub Action with pull request summaries by axiom** (Phase 5), built on
+   `axiomata diff --json`.
 4. **Mutation testing** (Phase 3): axioms whose checks don't catch a mutated implementation
    are *weak*.
 5. **Guard limits** (Phase 2): a script written to a file and then run, or a lockfile written
@@ -137,7 +137,11 @@ Evidence that checks really constrain the code, and that the code is all account
   or a scanner like STYLE-1's) as part of the checks.
 - **Blocked status**: a check can't run because of a tool bug (as with Kani #5024), as
   distinct from failing or not run.
-- `axiomata diff <base>..<head>`: which axioms a change affects, and how their status changed.
+- **`axiomata diff <base>..<head>`** (done): checks both revisions in a worktree and lists
+  the axioms added, removed, changed or regressed (DIFF-1 to DIFF-3, CLI-3), exiting 1 on a
+  regression. Pairing and the regression rule are proven; what counts as a change is tested.
+  It sees an axiom's definition, state, status and checks, not the implementation code its
+  checks exercise: that waits on coverage linking.
 
 ## Phase 4: The view
 

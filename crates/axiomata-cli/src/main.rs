@@ -1,5 +1,7 @@
 //! `axiomata`: run every axiom's checks, report their status, guard locked axioms.
 
+mod diff;
+
 use axiomata_core::guard::{self, CheckOutcome, Decision};
 use axiomata_core::lock;
 use axiomata_core::model::{self, AxiomReport, Status};
@@ -30,6 +32,13 @@ Usage:
   axiomata retire <ID>...    Mark axioms retired. Retiring a locked one needs `axiomata lock`.
 
   axiomata explain <ID>      Show an axiom in full, as of the last check.
+  axiomata diff <base>..<head> [options]
+                             Check both revisions in temporary worktrees and show which
+                             axioms were added, removed or changed, and which regressed.
+                             `<base>` alone compares with the working tree; `<base>...<head>`
+                             starts from their merge base. Exits 1 if an axiom regressed.
+  axiomata diff --manifests <base.json> <head.json>
+                             The same, for two manifests already written.
   axiomata hook <event>      For Claude Code hooks: `pre-tool-use` or `stop`. Reads the
                              hook's JSON on stdin.
 
@@ -69,6 +78,7 @@ fn main() -> ExitCode {
         }
         Some("hook") => return hook(args.get(1).map(String::as_str)),
         Some("explain") => return explain(args.get(1).map(String::as_str)),
+        Some("diff") => return diff::run(&args[1..]),
         Some(name @ ("accept" | "retire")) => {
             let command = StateCommand::parse(name).expect("accept and retire are commands");
             return match set_states(command, &args[1..]) {
@@ -514,7 +524,7 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-struct Paint(bool);
+pub(crate) struct Paint(pub(crate) bool);
 
 impl Paint {
     fn wrap(&self, code: &str, s: &str) -> String {
@@ -602,7 +612,7 @@ fn hook(event: Option<&str>) -> ExitCode {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
