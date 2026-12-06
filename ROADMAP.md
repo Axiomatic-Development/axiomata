@@ -11,19 +11,16 @@ for every input, and other languages get adapters onto their own verifiers.
 
 The order work is planned in, across the phases below, and why.
 
-1. **Command-level checks** (Phase 1). CI and releases gate on `axiomata check`'s exit code,
-   and CORE-16 proves the decision, but nothing checked that the binary acts on it. Checks
-   that run the built binary on small fixture workspaces close that gap.
-2. **SessionStart hook** (Phase 2). Give an agent the current axiom status up front (what's
+1. **SessionStart hook** (Phase 2). Give an agent the current axiom status up front (what's
    failing, unchecked or waiting for review) instead of leaving it to ask.
-3. **Prove CORE-5 and CORE-7** (Phase 2.5). The last core rules that are only tested. CORE-5
+2. **Prove CORE-5 and CORE-7** (Phase 2.5). The last core rules that are only tested. CORE-5
    goes through TOML and CORE-7 through SHA-256, so the proof covers a model of each and the
    rest stays tested.
-4. **`axiomata diff <base>..<head>`** (Phase 3), then **a GitHub Action with pull request
+3. **`axiomata diff <base>..<head>`** (Phase 3), then **a GitHub Action with pull request
    summaries by axiom** (Phase 5) built on it.
-5. **Mutation testing** (Phase 3): axioms whose checks don't catch a mutated implementation
+4. **Mutation testing** (Phase 3): axioms whose checks don't catch a mutated implementation
    are *weak*.
-6. **Guard limits** (Phase 2): a script written to a file and then run, or a lockfile written
+5. **Guard limits** (Phase 2): a script written to a file and then run, or a lockfile written
    from `python -c`, is out of the guard's sight.
 
 Smaller items: a Verus version check (below), per-function attribution of Verus errors.
@@ -46,6 +43,9 @@ Done:
   rules, at-risk transitivity, lock round-trip, lock violations, definition hashing, Kani
   attribution, workspace scope, unique IDs. Mostly property checks.
 - **Stack assumption KANI-1**: the Kani output format the proof tier relies on.
+- **Command-level checks** (CLI-1, CLI-2 in `axiomata-cli/tests/commands.rs`): the built
+  binary runs on fixture workspaces written at test time, and its exit codes, `--json` output,
+  manifest and report summary are checked against each other.
 - **Style rules** STYLE-1 (comments) and STYLE-2 (rustfmt), locked; **HASH-1** for check hashing.
 - **Workspace mode**: a run covers the package it's in, every member at the root, or members
   named with `-p`. Each package keeps its own lockfile.
@@ -60,7 +60,6 @@ Still to do:
   compile-fail tests (trybuild). A new kind of evidence: the type-level tier.
 - **Scan evidence**: STYLE-1 checks every file, which is exhaustive over the codebase and so
   stronger than an example, but it's recorded as `example`. It needs its own evidence kind.
-- **Command-level checks**: exit codes and report output are checked by hand, not by axioms.
 - **Trust root**: Axiomata can't be the only witness for itself. Every check still fails
   under plain `cargo test`, so cargo stays an independent judge.
 
